@@ -23,7 +23,7 @@ interface LinkStudioProps {
   onCancelEdit: () => void;
   onSaved: (link: MediaLink, isNew: boolean) => void;
   onPreviewWatch: (draftLink: MediaLink) => void;
-  onRequireSignIn: () => Promise<User | null>;
+  onRequireSignIn: () => Promise<{ user: User | null; error: string | null }>;
 }
 
 const DEMO_PRESETS: Array<{
@@ -170,9 +170,13 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
 
     let activeUser = user;
     if (!activeUser) {
-      activeUser = await onRequireSignIn();
+      const signInResult = await onRequireSignIn();
+      activeUser = signInResult.user;
       if (!activeUser) {
-        setErrorMsg('يرجى تسجيل الدخول بحساب Google لحفظ الرابط وتوليد رابط مشاركة عام.');
+        setErrorMsg(
+          signInResult.error ||
+            'يرجى تسجيل الدخول بحساب Google لحفظ الرابط وتوليد رابط مشاركة عام.',
+        );
         return;
       }
     }

@@ -63,16 +63,44 @@ function AppContent() {
     void refreshLinks(user.uid);
   }, [authReady, user?.uid, refreshLinks]);
 
-  const handleSignIn = async (): Promise<User | null> => {
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const formatAuthError = (err: unknown): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: string }).code || '')
+        : '';
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+
+    if (code === 'auth/unauthorized-domain') {
+      return `النطاق الحالي (${hostname}) غير مضاف في النطاقات المصرّح بها داخل Firebase. افتح Firebase Authentication → Settings → Authorized domains وأضف: ${hostname}`;
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'تم حظر نافذة تسجيل الدخول المنبثقة من المتصفح. يرجى السماح بالنوافذ المنبثقة لهذا الموقع ثم المحاولة مجدداً.';
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return 'تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return 'تسجيل الدخول بحساب Google غير مفعّل في Firebase Authentication → Sign-in method.';
+    }
+    return err instanceof Error ? err.message : 'تعذر إتمام تسجيل الدخول بحساب Google.';
+  };
+
+  const handleSignIn = async (): Promise<{ user: User | null; error: string | null }> => {
+    setAuthError(null);
     try {
       const cred = await signInWithGoogle();
-      return cred.user;
-    } catch {
-      return null;
+      return { user: cred.user, error: null };
+    } catch (err) {
+      const msg = formatAuthError(err);
+      setAuthError(msg);
+      return { user: null, error: msg };
     }
   };
 
   const handleSignOut = async () => {
+    setAuthError(null);
     await logOut();
     setEditingLink(null);
     setLinks([]);
@@ -162,7 +190,7 @@ function AppContent() {
               <button
                 type="button"
                 disabled={!authReady}
-                onClick={handleSignIn}
+                onClick={() => void handleSignIn()}
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5" />
@@ -175,6 +203,35 @@ function AppContent() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 space-y-10">
+        {authError && (
+          <div
+            role="alert"
+            className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-800"
+          >
+            <div className="space-y-1 leading-relaxed">
+              <p className="font-semibold">تعذر تسجيل الدخول بحساب Google</p>
+              <p>{authError}</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href="https://console.firebase.google.com/project/smurfy-study-78spf/authentication/settings"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white font-medium rounded-lg transition-colors whitespace-nowrap"
+              >
+                فتح إعدادات Firebase Auth
+              </a>
+              <button
+                type="button"
+                onClick={() => setAuthError(null)}
+                className="px-3 py-1.5 bg-white border border-rose-200 text-rose-700 hover:bg-rose-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        )}
+
         <LinkStudio
           user={user}
           authReady={authReady}
