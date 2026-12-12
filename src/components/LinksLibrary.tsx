@@ -11,6 +11,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
+import { buildLineExternalUrl } from '../lib/mediaParser';
 import { MediaLink, MediaType } from '../types/mediaLink';
 
 interface LinksLibraryProps {
@@ -35,6 +36,7 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<'all' | MediaType>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedLineId, setCopiedLineId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -58,6 +60,17 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
       await navigator.clipboard.writeText(shareUrl);
       setCopiedId(id);
       setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const handleCopyLine = async (id: string) => {
+    const shareUrl = buildLineExternalUrl(`${origin}/v/${id}`);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLineId(id);
+      setTimeout(() => setCopiedLineId((prev) => (prev === id ? null : prev)), 2000);
     } catch {
       // Clipboard fallback ignored
     }
@@ -239,15 +252,30 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      onClick={() => handleCopyLine(item.id)}
+                      title="نسخ رابط لاين (يفتح في المتصفح الخارجي)"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-teal-700 hover:bg-teal-800 text-white rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      {copiedLineId === item.id ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedLineId === item.id ? 'نُسخ للاين' : 'رابط لاين'}</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => handleCopy(item.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                      title="نسخ الرابط العادي"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-md transition-colors whitespace-nowrap cursor-pointer"
                     >
                       {copiedId === item.id ? (
                         <Check className="w-3.5 h-3.5" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
-                      <span>{copiedId === item.id ? 'نُسخ' : 'نسخ'}</span>
+                      <span>{copiedId === item.id ? 'نُسخ' : 'عادي'}</span>
                     </button>
 
                     <button

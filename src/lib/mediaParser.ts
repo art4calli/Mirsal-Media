@@ -134,7 +134,9 @@ export function parseMediaInput(
     const resolvedMediaUrl =
       selectedMediaType === 'video'
         ? `https://drive.google.com/file/d/${gdriveId}/preview`
-        : `https://lh3.googleusercontent.com/d/${gdriveId}=w1600`;
+        : selectedMediaType === 'gif'
+          ? `https://lh3.googleusercontent.com/d/${gdriveId}=s0`
+          : `https://lh3.googleusercontent.com/d/${gdriveId}=w1600`;
 
     const proxyThumbPath = `/api/media/thumb/${gdriveId}.jpg`;
     const thumbnailUrl = resolvedThumb || proxyThumbPath;
@@ -170,3 +172,12 @@ export function parseMediaInput(
     canInlinePlayInTelegram: selectedMediaType === 'video' && isDirectMp4,
   };
 }
+
+export function buildLineExternalUrl(shareUrl: string): string {
+  if (!shareUrl) return '';
+  if (shareUrl.includes('openExternalBrowser=1')) return shareUrl;
+  return shareUrl.includes('?')
+    ? `${shareUrl}&openExternalBrowser=1`
+    : `${shareUrl}?openExternalBrowser=1`;
+}
+

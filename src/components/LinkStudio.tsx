@@ -11,7 +11,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { inferMediaTypeFromUrl, parseMediaInput } from '../lib/mediaParser';
+import { buildLineExternalUrl, inferMediaTypeFromUrl, parseMediaInput } from '../lib/mediaParser';
 import { createMediaLink, updateMediaLink } from '../lib/linksService';
 import { LINK_CONSTRAINTS, MediaLink, MediaType } from '../types/mediaLink';
 import { SocialPreviewSimulator } from './SocialPreviewSimulator';
@@ -73,6 +73,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastSavedLink, setLastSavedLink] = useState<MediaLink | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedLineUrl, setCopiedLineUrl] = useState(false);
 
   useEffect(() => {
     if (editingLink) {
@@ -219,6 +220,18 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       await navigator.clipboard.writeText(url);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const handleCopyLineGenerated = async () => {
+    if (!lastSavedLink) return;
+    const url = buildLineExternalUrl(`${origin}/v/${lastSavedLink.id}`);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLineUrl(true);
+      setTimeout(() => setCopiedLineUrl(false), 2000);
     } catch {
       // Clipboard fallback ignored
     }
@@ -455,22 +468,39 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                 فتح الصفحة في تبويب جديد
               </a>
             </div>
-            <div className="flex items-center gap-2 p-2 bg-slate-50 border border-slate-200 rounded-lg">
-              <input
-                type="text"
-                readOnly
-                dir="ltr"
-                value={`${origin}/v/${lastSavedLink.id}`}
-                className="flex-1 bg-transparent text-xs font-mono text-slate-800 px-2 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleCopyGenerated}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedUrl ? 'تم النسخ' : 'نسخ الرابط'}</span>
-              </button>
+
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                <input
+                  type="text"
+                  readOnly
+                  dir="ltr"
+                  value={buildLineExternalUrl(`${origin}/v/${lastSavedLink.id}`)}
+                  className="flex-1 bg-transparent text-xs font-mono text-slate-800 px-2 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleCopyLineGenerated}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-teal-700 hover:bg-teal-800 text-white rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {copiedLineUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedLineUrl ? 'نُسخ للاين' : 'نسخ للاين (متصفح خارجي)'}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span className="text-[11px] text-slate-500">
+                  للواتساب وتلغرام يمكنك نسخ الرابط بدون لاحقة لاين:
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyGenerated}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900 underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {copiedUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedUrl ? 'تم النسخ' : 'نسخ الرابط العادي'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}

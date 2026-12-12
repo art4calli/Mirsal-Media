@@ -9,6 +9,7 @@ import {
   Share2,
 } from 'lucide-react';
 import { getPublicMediaLink } from '../lib/linksService';
+import { buildLineExternalUrl } from '../lib/mediaParser';
 import { MediaLink } from '../types/mediaLink';
 
 interface WatchPageProps {
@@ -26,7 +27,9 @@ export const WatchPage: React.FC<WatchPageProps> = ({
   const [loading, setLoading] = useState(!previewLink);
   const [notFound, setNotFound] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedLine, setCopiedLine] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [drivePlayerMode, setDrivePlayerMode] = useState<'embed' | 'direct'>('embed');
 
   useEffect(() => {
     if (previewLink) {
@@ -70,12 +73,30 @@ export const WatchPage: React.FC<WatchPageProps> = ({
         : window.location.href
       : '';
 
+  const cleanWatchUrl =
+    typeof window !== 'undefined' && item
+      ? `${window.location.origin}/v/${item.id}`
+      : currentUrl;
+
+  const lineWatchUrl = buildLineExternalUrl(cleanWatchUrl);
+
   const handleCopy = async () => {
-    if (!currentUrl) return;
+    if (!cleanWatchUrl) return;
     try {
-      await navigator.clipboard.writeText(currentUrl);
+      await navigator.clipboard.writeText(cleanWatchUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const handleCopyLine = async () => {
+    if (!lineWatchUrl) return;
+    try {
+      await navigator.clipboard.writeText(lineWatchUrl);
+      setCopiedLine(true);
+      setTimeout(() => setCopiedLine(false), 2000);
     } catch {
       // Clipboard fallback ignored
     }
@@ -115,7 +136,8 @@ export const WatchPage: React.FC<WatchPageProps> = ({
     );
   }
 
-  const encodedUrl = encodeURIComponent(currentUrl);
+  const encodedUrl = encodeURIComponent(cleanWatchUrl);
+  const encodedLineUrl = encodeURIComponent(lineWatchUrl);
   const encodedTitle = encodeURIComponent(item.title);
   const typeLabel =
     item.mediaType === 'video' ? 'فيديو' : item.mediaType === 'gif' ? 'صورة متحركة GIF' : 'صورة';
@@ -161,14 +183,57 @@ export const WatchPage: React.FC<WatchPageProps> = ({
         {/* Media Stage */}
         <div className="rounded-xl overflow-hidden bg-black border border-slate-800">
           {item.mediaType === 'video' && item.sourceType === 'gdrive' ? (
-            <div className="aspect-video w-full bg-black">
-              <iframe
-                src={item.resolvedMediaUrl}
-                title={item.title}
-                className="w-full h-full border-0"
-                allow="autoplay; fullscreen; picture-in-picture"
-                allowFullScreen
-              />
+            <div>
+              <div className="aspect-video w-full bg-black">
+                {drivePlayerMode === 'embed' ? (
+                  <iframe
+                    src={item.resolvedMediaUrl}
+                    title={item.title}
+                    className="w-full h-full border-0"
+                    allow="autoplay; fullscreen; picture-in-picture"
+                    allowFullScreen
+                  />
+                ) : (
+                  <video
+                    src={`https://drive.usercontent.google.com/download?id=${encodeURIComponent(
+                      item.gdriveFileId,
+                    )}&export=download&confirm=t`}
+                    poster={item.thumbnailUrl || undefined}
+                    controls
+                    playsInline
+                    className="w-full h-full object-contain"
+                  />
+                )}
+              </div>
+              <div className="bg-slate-900 border-t border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-400">
+                  في حال تعذر التشغيل داخل الإطار (مثل خطأ 401 في المتصفح الداخلي)، جرب المشغل البديل أو افتح المصدر مباشرة:
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDrivePlayerMode((m) => (m === 'embed' ? 'direct' : 'embed'))
+                    }
+                    className="px-3 py-1.5 font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    {drivePlayerMode === 'embed'
+                      ? 'تجربة المشغل المباشر'
+                      : 'العودة لمشغل Drive'}
+                  </button>
+                  <a
+                    href={`https://drive.google.com/file/d/${encodeURIComponent(
+                      item.gdriveFileId,
+                    )}/view`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium bg-teal-700 hover:bg-teal-600 text-white rounded-md transition-colors whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>فتح الفيديو في Drive</span>
+                  </a>
+                </div>
+              </div>
             </div>
           ) : item.mediaType === 'video' ? (
             <div className="aspect-video w-full bg-black">
@@ -234,11 +299,20 @@ export const WatchPage: React.FC<WatchPageProps> = ({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={handleCopy}
+                onClick={handleCopyLine}
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-teal-600 hover:bg-teal-500 text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
+                {copiedLine ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                <span>{copiedLine ? 'نُسخ للاين' : 'نسخ للاين (متصفح خارجي)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
                 {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                <span>{copied ? 'تم نسخ الرابط' : 'نسخ الرابط'}</span>
+                <span>{copied ? 'تم النسخ' : 'نسخ عادي'}</span>
               </button>
 
               <a
@@ -283,7 +357,7 @@ export const WatchPage: React.FC<WatchPageProps> = ({
                   تلغرام
                 </a>
                 <a
-                  href={`https://social-plugins.line.me/lineit/share?url=${encodedUrl}`}
+                  href={`https://social-plugins.line.me/lineit/share?url=${encodedLineUrl}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"

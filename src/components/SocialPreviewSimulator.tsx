@@ -192,7 +192,7 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
         <div className="rounded-xl bg-[#7494C0] p-4 sm:p-5">
           <div className="max-w-sm mr-auto bg-[#8DE055] rounded-2xl rounded-tr-sm p-2.5 shadow-sm space-y-2">
             <span className="block px-1 text-xs text-slate-900 underline font-mono truncate" dir="ltr">
-              {shareUrl}
+              {shareUrl.includes('?') ? `${shareUrl}&openExternalBrowser=1` : `${shareUrl}?openExternalBrowser=1`}
             </span>
             <div className="bg-white rounded-xl overflow-hidden border border-black/5">
               {renderThumbVisual('aspect-video')}
@@ -206,7 +206,7 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
             </div>
           </div>
           <p className="text-xs text-white/95 mt-3 leading-relaxed">
-            في لاين (LINE): تقرأ البوتات وسوم Open Graph وتعرض الصورة والعنوان والوصف في بطاقة واضحة.
+            في لاين (LINE): إضافة <span className="font-mono">?openExternalBrowser=1</span> تجعل التطبيق يفتح الرابط في Chrome أو Safari الخارجي مباشرة بدلاً من المتصفح الداخلي.
           </p>
         </div>
       )}
