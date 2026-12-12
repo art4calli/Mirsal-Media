@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Code2, ChevronDown, ChevronUp, Film, Image as ImageIcon, Play } from 'lucide-react';
-import { MediaType, SourceType } from '../types/mediaLink';
+import { Code2, ChevronDown, ChevronUp, ExternalLink, Film, Image as ImageIcon, Play } from 'lucide-react';
+import { MediaType, RedirectMode, SourceType } from '../types/mediaLink';
 
 type PlatformTab = 'whatsapp' | 'telegram' | 'line';
 
@@ -12,6 +12,8 @@ interface SocialPreviewSimulatorProps {
   thumbnailUrl: string;
   resolvedMediaUrl: string;
   shareUrl: string;
+  targetUrl?: string;
+  redirectMode?: RedirectMode;
 }
 
 export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
@@ -22,6 +24,8 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
   thumbnailUrl,
   resolvedMediaUrl,
   shareUrl,
+  targetUrl = '',
+  redirectMode = 'page',
 }) => {
   const [platform, setPlatform] = useState<PlatformTab>('whatsapp');
   const [showMeta, setShowMeta] = useState(false);
@@ -58,6 +62,8 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
           <div className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-teal-950 flex flex-col items-center justify-center gap-2 text-slate-300 p-4 text-center">
             {mediaType === 'video' ? (
               <Film className="w-8 h-8 text-teal-400" />
+            ) : mediaType === 'link' ? (
+              <ExternalLink className="w-8 h-8 text-teal-400" />
             ) : (
               <ImageIcon className="w-8 h-8 text-teal-400" />
             )}
@@ -208,6 +214,22 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
           <p className="text-xs text-white/95 mt-3 leading-relaxed">
             في لاين (LINE): إضافة <span className="font-mono">?openExternalBrowser=1</span> تجعل التطبيق يفتح الرابط في Chrome أو Safari الخارجي مباشرة بدلاً من المتصفح الداخلي.
           </p>
+        </div>
+      )}
+
+      {mediaType === 'link' && (
+        <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            سلوك النقر:{' '}
+            <strong>
+              {redirectMode === 'instant' ? 'تحويل فوري عند النقر' : 'فتح صفحة مع زر انتقال'}
+            </strong>
+          </span>
+          {targetUrl.trim() && (
+            <span className="font-mono text-[11px] text-teal-800 truncate max-w-[260px]" dir="ltr">
+              → {targetUrl.trim()}
+            </span>
+          )}
         </div>
       )}
 

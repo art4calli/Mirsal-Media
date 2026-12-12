@@ -2,7 +2,7 @@
   "entities": {
     "MediaLink": {
       "title": "MediaLink",
-      "description": "A shareable video, image, or GIF topic with Open Graph social preview metadata.",
+      "description": "A shareable video, image, GIF, or external redirect card with Open Graph social preview metadata.",
       "type": "object",
       "properties": {
         "id": {
@@ -33,8 +33,8 @@
         },
         "mediaType": {
           "type": "string",
-          "enum": ["video", "image", "gif"],
-          "description": "Primary media format"
+          "enum": ["video", "image", "gif", "link"],
+          "description": "Primary media format or external link redirect card"
         },
         "sourceType": {
           "type": "string",
@@ -45,7 +45,7 @@
           "type": "string",
           "minLength": 8,
           "maxLength": 2048,
-          "description": "Original pasted URL"
+          "description": "Original pasted media or cover image URL"
         },
         "gdriveFileId": {
           "type": "string",
@@ -64,6 +64,17 @@
           "minLength": 0,
           "maxLength": 2048,
           "description": "Cover thumbnail URL used for Open Graph preview cards"
+        },
+        "targetUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2048,
+          "description": "Destination external URL opened when clicking a link card"
+        },
+        "redirectMode": {
+          "type": "string",
+          "enum": ["instant", "page"],
+          "description": "Click behavior for link cards: instant redirect or landing page"
         },
         "createdAt": {
           "type": "string",
@@ -87,6 +98,8 @@
         "gdriveFileId",
         "resolvedMediaUrl",
         "thumbnailUrl",
+        "targetUrl",
+        "redirectMode",
         "createdAt",
         "updatedAt"
       ]
@@ -97,7 +110,7 @@
       "schema": {
         "$ref": "#/entities/MediaLink"
       },
-      "description": "Publicly viewable shared media link pages, writable only by their authenticated owner."
+      "description": "Publicly viewable shared media and external link cards, writable only by their authenticated owner."
     }
   }
 }

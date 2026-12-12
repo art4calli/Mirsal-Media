@@ -10,6 +10,7 @@ export interface ParsedMediaResult {
   thumbnailUrl: string;
   proxyThumbPath: string;
   canInlinePlayInTelegram: boolean;
+  targetUrl: string;
 }
 
 export function extractGoogleDriveFileId(rawInput: string): string | null {
@@ -73,14 +74,19 @@ export function parseMediaInput(
   rawUrl: string,
   selectedMediaType: MediaType,
   customThumbInput: string = '',
+  targetUrlInput: string = '',
 ): ParsedMediaResult {
   const trimmedUrl = rawUrl.trim();
   const trimmedThumb = customThumbInput.trim();
+  const trimmedTarget = targetUrlInput.trim();
 
   if (!trimmedUrl) {
     return {
       isValid: false,
-      errorMessage: 'يرجى إدخال رابط الفيديو أو الصورة أولاً.',
+      errorMessage:
+        selectedMediaType === 'link'
+          ? 'يرجى إدخال رابط صورة البطاقة أولاً.'
+          : 'يرجى إدخال رابط الفيديو أو الصورة أولاً.',
       sourceType: 'direct',
       mediaType: selectedMediaType,
       gdriveFileId: '',
@@ -88,6 +94,7 @@ export function parseMediaInput(
       thumbnailUrl: '',
       proxyThumbPath: '',
       canInlinePlayInTelegram: false,
+      targetUrl: trimmedTarget,
     };
   }
 
@@ -102,6 +109,22 @@ export function parseMediaInput(
       thumbnailUrl: '',
       proxyThumbPath: '',
       canInlinePlayInTelegram: false,
+      targetUrl: trimmedTarget,
+    };
+  }
+
+  if (selectedMediaType === 'link' && !isHttpUrl(trimmedTarget)) {
+    return {
+      isValid: false,
+      errorMessage: 'يرجى إدخال الرابط الخارجي المستهدف (يجب أن يبدأ بـ https:// أو http://).',
+      sourceType: 'direct',
+      mediaType: selectedMediaType,
+      gdriveFileId: '',
+      resolvedMediaUrl: '',
+      thumbnailUrl: '',
+      proxyThumbPath: '',
+      canInlinePlayInTelegram: false,
+      targetUrl: trimmedTarget,
     };
   }
 
@@ -116,6 +139,7 @@ export function parseMediaInput(
       thumbnailUrl: '',
       proxyThumbPath: '',
       canInlinePlayInTelegram: false,
+      targetUrl: trimmedTarget,
     };
   }
 
@@ -151,6 +175,7 @@ export function parseMediaInput(
       thumbnailUrl,
       proxyThumbPath,
       canInlinePlayInTelegram: false,
+      targetUrl: selectedMediaType === 'link' ? trimmedTarget : '',
     };
   }
 
@@ -158,7 +183,9 @@ export function parseMediaInput(
   const isDirectMp4 = /\.mp4(\?|$)/i.test(trimmedUrl);
   const thumbnailUrl =
     resolvedThumb ||
-    (selectedMediaType === 'image' || selectedMediaType === 'gif' ? trimmedUrl : '');
+    (selectedMediaType === 'image' || selectedMediaType === 'gif' || selectedMediaType === 'link'
+      ? trimmedUrl
+      : '');
 
   return {
     isValid: true,
@@ -170,6 +197,7 @@ export function parseMediaInput(
     thumbnailUrl,
     proxyThumbPath: '',
     canInlinePlayInTelegram: selectedMediaType === 'video' && isDirectMp4,
+    targetUrl: selectedMediaType === 'link' ? trimmedTarget : '',
   };
 }
 

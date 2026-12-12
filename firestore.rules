@@ -41,23 +41,25 @@ service cloud.firestore {
       return data.keys().hasAll([
         'id', 'ownerId', 'title', 'description', 'mediaType',
         'sourceType', 'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
-        'thumbnailUrl', 'createdAt', 'updatedAt'
+        'thumbnailUrl', 'targetUrl', 'redirectMode', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'id', 'ownerId', 'title', 'description', 'mediaType',
         'sourceType', 'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
-        'thumbnailUrl', 'createdAt', 'updatedAt'
+        'thumbnailUrl', 'targetUrl', 'redirectMode', 'createdAt', 'updatedAt'
       ])
       && isValidId(data.id)
       && isValidOwnerId(data.ownerId)
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
       && data.description is string && data.description.size() <= 500
-      && data.mediaType in ['video', 'image', 'gif']
+      && data.mediaType in ['video', 'image', 'gif', 'link']
       && data.sourceType in ['gdrive', 'direct']
       && isValidUrl(data.originalUrl)
       && data.gdriveFileId is string && data.gdriveFileId.size() <= 128 && (data.gdriveFileId.size() == 0 || data.gdriveFileId.matches('^[a-zA-Z0-9_\\-]+$'))
       && isValidUrl(data.resolvedMediaUrl)
       && isValidOptionalUrl(data.thumbnailUrl)
+      && (data.mediaType == 'link' ? isValidUrl(data.targetUrl) : isValidOptionalUrl(data.targetUrl))
+      && data.redirectMode in ['instant', 'page']
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -87,7 +89,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'description', 'mediaType', 'sourceType',
           'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
-          'thumbnailUrl', 'updatedAt'
+          'thumbnailUrl', 'targetUrl', 'redirectMode', 'updatedAt'
         ]);
 
       allow delete: if isVerifiedUser()

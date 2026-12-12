@@ -54,6 +54,8 @@ function mapDocToMediaLink(id: string, data: Record<string, unknown>): MediaLink
     gdriveFileId: String(data.gdriveFileId ?? ''),
     resolvedMediaUrl: String(data.resolvedMediaUrl ?? ''),
     thumbnailUrl: String(data.thumbnailUrl ?? ''),
+    targetUrl: String(data.targetUrl ?? ''),
+    redirectMode: data.redirectMode === 'instant' ? 'instant' : 'page',
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
   };
@@ -86,7 +88,12 @@ export async function getPublicMediaLink(linkId: string): Promise<MediaLink | nu
 
 export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promise<MediaLink> {
   const id = generateShortId(8);
-  const parsed = parseMediaInput(draft.originalUrl, draft.mediaType, draft.customThumbnailUrl);
+  const parsed = parseMediaInput(
+    draft.originalUrl,
+    draft.mediaType,
+    draft.customThumbnailUrl,
+    draft.targetUrl,
+  );
   if (!parsed.isValid) {
     throw new Error(parsed.errorMessage || 'الرابط المدخل غير صالح.');
   }
@@ -100,6 +107,9 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
   const resolvedMediaUrl = parsed.resolvedMediaUrl.slice(0, LINK_CONSTRAINTS.URL_MAX);
   const thumbnailUrl = parsed.thumbnailUrl.slice(0, LINK_CONSTRAINTS.URL_MAX);
   const gdriveFileId = parsed.gdriveFileId.slice(0, LINK_CONSTRAINTS.GDRIVE_ID_MAX);
+  const targetUrl =
+    parsed.mediaType === 'link' ? parsed.targetUrl.slice(0, LINK_CONSTRAINTS.URL_MAX) : '';
+  const redirectMode = parsed.mediaType === 'link' ? draft.redirectMode : 'page';
 
   const path = `${COLLECTION}/${id}`;
   try {
@@ -114,6 +124,8 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
       gdriveFileId,
       resolvedMediaUrl,
       thumbnailUrl,
+      targetUrl,
+      redirectMode,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -130,6 +142,8 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
       gdriveFileId,
       resolvedMediaUrl,
       thumbnailUrl,
+      targetUrl,
+      redirectMode,
       createdAt: now,
       updatedAt: now,
     };
@@ -139,7 +153,12 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
 }
 
 export async function updateMediaLink(linkId: string, draft: MediaLinkDraft): Promise<Partial<MediaLink>> {
-  const parsed = parseMediaInput(draft.originalUrl, draft.mediaType, draft.customThumbnailUrl);
+  const parsed = parseMediaInput(
+    draft.originalUrl,
+    draft.mediaType,
+    draft.customThumbnailUrl,
+    draft.targetUrl,
+  );
   if (!parsed.isValid) {
     throw new Error(parsed.errorMessage || 'الرابط المدخل غير صالح.');
   }
@@ -153,6 +172,9 @@ export async function updateMediaLink(linkId: string, draft: MediaLinkDraft): Pr
   const resolvedMediaUrl = parsed.resolvedMediaUrl.slice(0, LINK_CONSTRAINTS.URL_MAX);
   const thumbnailUrl = parsed.thumbnailUrl.slice(0, LINK_CONSTRAINTS.URL_MAX);
   const gdriveFileId = parsed.gdriveFileId.slice(0, LINK_CONSTRAINTS.GDRIVE_ID_MAX);
+  const targetUrl =
+    parsed.mediaType === 'link' ? parsed.targetUrl.slice(0, LINK_CONSTRAINTS.URL_MAX) : '';
+  const redirectMode = parsed.mediaType === 'link' ? draft.redirectMode : 'page';
 
   const path = `${COLLECTION}/${linkId}`;
   try {
@@ -165,6 +187,8 @@ export async function updateMediaLink(linkId: string, draft: MediaLinkDraft): Pr
       gdriveFileId,
       resolvedMediaUrl,
       thumbnailUrl,
+      targetUrl,
+      redirectMode,
       updatedAt: serverTimestamp(),
     });
 
@@ -177,6 +201,8 @@ export async function updateMediaLink(linkId: string, draft: MediaLinkDraft): Pr
       gdriveFileId,
       resolvedMediaUrl,
       thumbnailUrl,
+      targetUrl,
+      redirectMode,
       updatedAt: Date.now(),
     };
   } catch (error) {

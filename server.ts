@@ -20,11 +20,13 @@ interface FirestoreLinkDoc {
   id: string;
   title: string;
   description: string;
-  mediaType: 'video' | 'image' | 'gif';
+  mediaType: 'video' | 'image' | 'gif' | 'link';
   sourceType: 'gdrive' | 'direct';
   gdriveFileId: string;
   resolvedMediaUrl: string;
   thumbnailUrl: string;
+  targetUrl: string;
+  redirectMode: 'instant' | 'page';
 }
 
 function loadFirebaseConfig(): FirebaseConfig | null {
@@ -83,17 +85,22 @@ async function fetchPublicLinkDoc(
 
     const mediaTypeRaw = getStringField(fields, 'mediaType');
     const sourceTypeRaw = getStringField(fields, 'sourceType');
+    const redirectModeRaw = getStringField(fields, 'redirectMode');
 
     return {
       id: getStringField(fields, 'id') || linkId,
       title: getStringField(fields, 'title'),
       description: getStringField(fields, 'description'),
       mediaType:
-        mediaTypeRaw === 'image' || mediaTypeRaw === 'gif' ? mediaTypeRaw : 'video',
+        mediaTypeRaw === 'image' || mediaTypeRaw === 'gif' || mediaTypeRaw === 'link'
+          ? mediaTypeRaw
+          : 'video',
       sourceType: sourceTypeRaw === 'gdrive' ? 'gdrive' : 'direct',
       gdriveFileId: getStringField(fields, 'gdriveFileId'),
       resolvedMediaUrl: getStringField(fields, 'resolvedMediaUrl'),
       thumbnailUrl: getStringField(fields, 'thumbnailUrl'),
+      targetUrl: getStringField(fields, 'targetUrl'),
+      redirectMode: redirectModeRaw === 'instant' ? 'instant' : 'page',
     };
   } catch {
     return null;
@@ -188,7 +195,17 @@ function injectOpenGraphTags(
     .replace(/<meta\s+property="og:[^"]+"[^>]*>/gi, '')
     .replace(/<meta\s+name="twitter:[^"]+"[^>]*>/gi, '');
 
-  return cleanedHtml.replace('</head>', `  ${metaLines.join('\n    ')}\n  </head>`);
+  const instantRedirectScript =
+    linkDoc.mediaType === 'link' &&
+    linkDoc.redirectMode === 'instant' &&
+    /^https?:\/\//i.test(linkDoc.targetUrl)
+      ? `<script>if(!/bot|crawl|spider|whatsapp|telegram|line|facebook|twitter|discord|slack|preview/i.test(navigator.userAgent)){window.location.replace(${JSON.stringify(linkDoc.targetUrl).replace(/</g, '\\u003c')});}</script>`
+      : '';
+
+  return cleanedHtml.replace(
+    '</head>',
+    `  ${metaLines.join('\n    ')}\n    ${instantRedirectScript}\n  </head>`,
+  );
 }
 
 async function fetchDriveThumbnail(fileId: string): Promise<{ buffer: Buffer; contentType: string } | null> {

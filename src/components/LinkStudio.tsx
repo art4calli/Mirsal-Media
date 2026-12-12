@@ -3,6 +3,7 @@ import { User } from 'firebase/auth';
 import {
   Check,
   Copy,
+  ExternalLink,
   Eye,
   Film,
   Image as ImageIcon,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 import { buildLineExternalUrl, inferMediaTypeFromUrl, parseMediaInput } from '../lib/mediaParser';
 import { createMediaLink, updateMediaLink } from '../lib/linksService';
-import { LINK_CONSTRAINTS, MediaLink, MediaType } from '../types/mediaLink';
+import { LINK_CONSTRAINTS, MediaLink, MediaType, RedirectMode } from '../types/mediaLink';
 import { SocialPreviewSimulator } from './SocialPreviewSimulator';
 
 interface LinkStudioProps {
@@ -33,6 +34,8 @@ const DEMO_PRESETS: Array<{
   mediaType: MediaType;
   originalUrl: string;
   customThumbnailUrl: string;
+  targetUrl: string;
+  redirectMode: RedirectMode;
 }> = [
   {
     label: 'نموذج فيديو مباشر (MP4)',
@@ -40,17 +43,22 @@ const DEMO_PRESETS: Array<{
     description:
       'عرض سريع لتجهيزات الاستوديو والإضاءة السينمائية وكيفية ضبط المعاينة قبل النشر.',
     mediaType: 'video',
-    originalUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+    originalUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
     customThumbnailUrl: '/src/assets/images/demo_studio_reel_1797050447197.jpg',
+    targetUrl: '',
+    redirectMode: 'page',
   },
   {
-    label: 'نموذج صورة معمارية',
-    title: 'جناح صحراوي بتصميم معماري هادئ عند الغروب',
+    label: 'نموذج بطاقة رابط خارجي',
+    title: 'اطّلع على تفاصيل التصميم المعماري الكامل في الموقع',
     description:
-      'لقطة معمارية تبرز انعكاسات المياه على الحجر الطبيعي وقت الغروب بدقة عالية.',
-    mediaType: 'image',
+      'تظهر هذه الصورة في المحادثة وعند النقر عليها يتم توجيه الزائر مباشرة إلى الرابط الخارجي.',
+    mediaType: 'link',
     originalUrl: '/src/assets/images/demo_visual_showcase_1797050449068.jpg',
     customThumbnailUrl: '',
+    targetUrl: 'https://example.com',
+    redirectMode: 'instant',
   },
 ];
 
@@ -68,6 +76,8 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [customThumbnailUrl, setCustomThumbnailUrl] = useState('');
+  const [targetUrl, setTargetUrl] = useState('');
+  const [redirectMode, setRedirectMode] = useState<RedirectMode>('instant');
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -81,6 +91,8 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       setMediaType(editingLink.mediaType);
       setTitle(editingLink.title);
       setDescription(editingLink.description);
+      setTargetUrl(editingLink.targetUrl || '');
+      setRedirectMode(editingLink.redirectMode || 'page');
       setCustomThumbnailUrl(
         editingLink.sourceType === 'gdrive' &&
           editingLink.thumbnailUrl === `/api/media/thumb/${editingLink.gdriveFileId}.jpg`
@@ -93,8 +105,8 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
   }, [editingLink]);
 
   const parsed = useMemo(
-    () => parseMediaInput(originalUrl, mediaType, customThumbnailUrl),
-    [originalUrl, mediaType, customThumbnailUrl],
+    () => parseMediaInput(originalUrl, mediaType, customThumbnailUrl, targetUrl),
+    [originalUrl, mediaType, customThumbnailUrl, targetUrl],
   );
 
   const origin =
@@ -114,9 +126,11 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
   const handleUrlChange = (val: string) => {
     setOriginalUrl(val);
     setErrorMsg(null);
-    const inferred = inferMediaTypeFromUrl(val, mediaType);
-    if (val.trim() && inferred !== mediaType) {
-      setMediaType(inferred);
+    if (mediaType !== 'link') {
+      const inferred = inferMediaTypeFromUrl(val, mediaType);
+      if (val.trim() && inferred !== mediaType) {
+        setMediaType(inferred);
+      }
     }
   };
 
@@ -133,6 +147,8 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     setTitle(preset.title);
     setDescription(preset.description);
     setCustomThumbnailUrl(absoluteThumb);
+    setTargetUrl(preset.targetUrl);
+    setRedirectMode(preset.redirectMode);
     setErrorMsg(null);
   };
 
@@ -152,6 +168,8 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       gdriveFileId: parsed.gdriveFileId,
       resolvedMediaUrl: parsed.resolvedMediaUrl,
       thumbnailUrl: parsed.thumbnailUrl,
+      targetUrl: parsed.targetUrl,
+      redirectMode: mediaType === 'link' ? redirectMode : 'page',
     });
   };
 
@@ -184,25 +202,23 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
 
     setSubmitting(true);
     try {
+      const draftPayload = {
+        title,
+        description,
+        mediaType,
+        originalUrl,
+        customThumbnailUrl: mediaType === 'link' ? '' : customThumbnailUrl,
+        targetUrl: mediaType === 'link' ? targetUrl : '',
+        redirectMode: mediaType === 'link' ? redirectMode : ('page' as RedirectMode),
+      };
+
       if (editingLink) {
-        const updates = await updateMediaLink(editingLink.id, {
-          title,
-          description,
-          mediaType,
-          originalUrl,
-          customThumbnailUrl,
-        });
+        const updates = await updateMediaLink(editingLink.id, draftPayload);
         const updatedItem: MediaLink = { ...editingLink, ...updates };
         setLastSavedLink(updatedItem);
         onSaved(updatedItem, false);
       } else {
-        const created = await createMediaLink(activeUser.uid, {
-          title,
-          description,
-          mediaType,
-          originalUrl,
-          customThumbnailUrl,
-        });
+        const created = await createMediaLink(activeUser.uid, draftPayload);
         setLastSavedLink(created);
         onSaved(created, true);
       }
@@ -242,6 +258,8 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     setTitle('');
     setDescription('');
     setCustomThumbnailUrl('');
+    setTargetUrl('');
+    setRedirectMode('instant');
     setMediaType('video');
     setErrorMsg(null);
     setLastSavedLink(null);
@@ -258,7 +276,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
               {editingLink ? 'تعديل رابط الموضوع' : 'إنشاء رابط مشاركة ذكي'}
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              الصق رابط Google Drive أو رابط فيديو/صورة مباشر لتوليد صفحة معاينة احترافية
+              الصق رابط Google Drive أو رابط فيديو/صورة مباشر أو أنشئ بطاقة توجيه لرابط خارجي
             </p>
           </div>
           {editingLink && (
@@ -294,36 +312,42 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
         <form onSubmit={handleSubmit} className="space-y-5">
           {/* Media Type Selector */}
           <div className="space-y-2">
-            <label className="block text-sm font-medium text-slate-800">نوع المحتوى</label>
-            <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 rounded-lg">
+            <label className="block text-sm font-medium text-slate-800">نوع البطاقة / المحتوى</label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-slate-100 rounded-lg">
               {(
                 [
                   { value: 'video', label: 'فيديو', icon: Film },
                   { value: 'image', label: 'صورة ثابتة', icon: ImageIcon },
                   { value: 'gif', label: 'صورة GIF', icon: ImageIcon },
+                  { value: 'link', label: 'رابط خارجي', icon: ExternalLink },
                 ] as const
               ).map(({ value, label, icon: Icon }) => (
                 <button
                   key={value}
                   type="button"
-                  onClick={() => setMediaType(value)}
-                  className={`flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  onClick={() => {
+                    setMediaType(value);
+                    setErrorMsg(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 py-2 px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                     mediaType === value
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{label}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Source URL */}
+          {/* Source Image / Media URL */}
           <div className="space-y-2">
             <label htmlFor="media-url" className="block text-sm font-medium text-slate-800">
-              رابط الفيديو أو الصورة (يدعم Google Drive والروابط المباشرة)
+              {mediaType === 'link'
+                ? 'رابط الصورة الظاهرة في المحادثة (Google Drive أو رابط صورة مباشر)'
+                : 'رابط الفيديو أو الصورة (يدعم Google Drive والروابط المباشرة)'}
             </label>
             <div className="relative">
               <input
@@ -332,30 +356,86 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                 dir="ltr"
                 value={originalUrl}
                 onChange={(e) => handleUrlChange(e.target.value)}
-                placeholder="https://drive.google.com/file/d/.../view  أو  https://example.com/video.mp4"
+                placeholder={
+                  mediaType === 'link'
+                    ? 'https://drive.google.com/file/d/.../view  أو  https://example.com/cover.jpg'
+                    : 'https://drive.google.com/file/d/.../view  أو  https://example.com/video.mp4'
+                }
                 className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 font-mono text-slate-800 placeholder:text-slate-400"
               />
               <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
-            {originalUrl.trim() && parsed.isValid && (
-              <div className="text-xs leading-relaxed">
-                {parsed.sourceType === 'gdrive' ? (
-                  <p className="text-teal-800">
-                    تم التعرف على رابط Google Drive · المعرف:{' '}
-                    <span className="font-mono">{parsed.gdriveFileId}</span> · تذكير: تأكد أن مشاركة الملف مضبوطة على «أي شخص لديه الرابط».
-                  </p>
-                ) : (
-                  <p className="text-slate-600">
-                    رابط مباشر ·{' '}
-                    {parsed.canInlinePlayInTelegram
-                      ? 'صيغة MP4 تدعم التشغيل المباشر داخل تلغرام وديسكورد.'
-                      : 'سيتم تضمين الوسيط داخل صفحة المشاهدة وبطاقة المعاينة.'}
-                  </p>
-                )}
-              </div>
+            {originalUrl.trim() && parsed.sourceType === 'gdrive' && parsed.gdriveFileId && (
+              <p className="text-xs text-teal-800 leading-relaxed">
+                تم التعرف على رابط Google Drive · المعرف:{' '}
+                <span className="font-mono">{parsed.gdriveFileId}</span> · تذكير: تأكد أن مشاركة الملف مضبوطة على «أي شخص لديه الرابط».
+              </p>
+            )}
+            {originalUrl.trim() && parsed.sourceType === 'direct' && parsed.canInlinePlayInTelegram && (
+              <p className="text-xs text-slate-600 leading-relaxed">
+                رابط مباشر · صيغة MP4 تدعم التشغيل المباشر داخل تلغرام وديسكورد.
+              </p>
             )}
           </div>
+
+          {/* Destination URL & Click Behavior for Link Cards */}
+          {mediaType === 'link' && (
+            <div className="space-y-4 p-4 bg-slate-50 border border-slate-200 rounded-lg">
+              <div className="space-y-2">
+                <label htmlFor="target-url" className="block text-sm font-medium text-slate-800">
+                  الرابط الخارجي المستهدف (يُفتح عند النقر على الصورة)
+                </label>
+                <div className="relative">
+                  <input
+                    id="target-url"
+                    type="url"
+                    dir="ltr"
+                    value={targetUrl}
+                    onChange={(e) => setTargetUrl(e.target.value)}
+                    placeholder="https://your-destination-site.com/offer"
+                    className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 font-mono text-slate-800 placeholder:text-slate-400"
+                  />
+                  <ExternalLink className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <span className="block text-sm font-medium text-slate-800">
+                  سلوك النقر على البطاقة في المحادثة
+                </span>
+                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-200/70 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setRedirectMode('instant')}
+                    className={`py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      redirectMode === 'instant'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    فتح فوري للرابط الخارجي
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRedirectMode('page')}
+                    className={`py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      redirectMode === 'page'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    فتح صفحة مع زر انتقال
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  {redirectMode === 'instant'
+                    ? 'عند النقر في المحادثة، يُحوّل الزائر فوراً إلى الرابط الخارجي مع بقاء صورتك ظاهرة في الدردشة.'
+                    : 'عند النقر، تفتح صفحة أنيقة تعرض الصورة والعنوان والوصف مع زر واضح للانتقال إلى الرابط الخارجي.'}
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Topic Title */}
           <div className="space-y-2">
@@ -399,21 +479,23 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
             />
           </div>
 
-          {/* Optional Custom Thumbnail */}
-          <div className="space-y-2">
-            <label htmlFor="custom-thumb" className="block text-sm font-medium text-slate-800">
-              صورة الغلاف المخصصة (اختياري — تدعم JPG / PNG / GIF أو رابط Drive)
-            </label>
-            <input
-              id="custom-thumb"
-              type="url"
-              dir="ltr"
-              value={customThumbnailUrl}
-              onChange={(e) => setCustomThumbnailUrl(e.target.value)}
-              placeholder="اتركه فارغاً لاستخراج صورة الغلاف تلقائياً من Google Drive"
-              className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 font-mono text-slate-800 placeholder:text-slate-400"
-            />
-          </div>
+          {/* Optional Custom Thumbnail (for video/image/gif) */}
+          {mediaType !== 'link' && (
+            <div className="space-y-2">
+              <label htmlFor="custom-thumb" className="block text-sm font-medium text-slate-800">
+                صورة الغلاف المخصصة (اختياري — تدعم JPG / PNG / GIF أو رابط Drive)
+              </label>
+              <input
+                id="custom-thumb"
+                type="url"
+                dir="ltr"
+                value={customThumbnailUrl}
+                onChange={(e) => setCustomThumbnailUrl(e.target.value)}
+                placeholder="اتركه فارغاً لاستخراج صورة الغلاف تلقائياً من Google Drive"
+                className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 font-mono text-slate-800 placeholder:text-slate-400"
+              />
+            </div>
+          )}
 
           {errorMsg && (
             <div
@@ -447,7 +529,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
               className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Eye className="w-4 h-4" />
-              <span>معاينة صفحة الفيديو</span>
+              <span>{mediaType === 'link' ? 'معاينة البطاقة' : 'معاينة صفحة الفيديو'}</span>
             </button>
           </div>
         </form>
@@ -516,6 +598,8 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
           thumbnailUrl={absoluteThumbForSimulator}
           resolvedMediaUrl={parsed.resolvedMediaUrl}
           shareUrl={liveShareUrl}
+          targetUrl={targetUrl}
+          redirectMode={redirectMode}
         />
       </div>
     </section>

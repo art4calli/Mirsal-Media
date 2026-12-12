@@ -79,6 +79,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           const gdriveFileId = getStringField(fields, 'gdriveFileId');
           const resolvedMediaUrl = getStringField(fields, 'resolvedMediaUrl');
           const rawThumb = getStringField(fields, 'thumbnailUrl');
+          const targetUrl = getStringField(fields, 'targetUrl');
+          const redirectMode = getStringField(fields, 'redirectMode') === 'instant' ? 'instant' : 'page';
 
           let absoluteThumb = rawThumb;
           if (rawThumb.startsWith('/') && origin) {
@@ -123,12 +125,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             metaLines.push(`<meta name="twitter:card" content="summary_large_image" />`);
           }
 
+          const instantRedirectScript =
+            mediaType === 'link' && redirectMode === 'instant' && /^https?:\/\//i.test(targetUrl)
+              ? `<script>if(!/bot|crawl|spider|whatsapp|telegram|line|facebook|twitter|discord|slack|preview/i.test(navigator.userAgent)){window.location.replace(${JSON.stringify(targetUrl).replace(/</g, '\\u003c')});}</script>`
+              : '';
+
           html = html
             .replace(/<title>[\s\S]*?<\/title>/i, '')
             .replace(/<meta\s+name="description"[^>]*>/gi, '')
             .replace(/<meta\s+property="og:[^"]+"[^>]*>/gi, '')
             .replace(/<meta\s+name="twitter:[^"]+"[^>]*>/gi, '')
-            .replace('</head>', `  ${metaLines.join('\n    ')}\n  </head>`);
+            .replace('</head>', `  ${metaLines.join('\n    ')}\n    ${instantRedirectScript}\n  </head>`);
         }
       }
     } catch {

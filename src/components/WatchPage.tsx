@@ -48,11 +48,20 @@ export const WatchPage: React.FC<WatchPageProps> = ({
         if (cancelled) return;
         if (!res) {
           setNotFound(true);
+          setLoading(false);
         } else {
           setItem(res);
           document.title = `${res.title} — مِرسال`;
+          if (
+            res.mediaType === 'link' &&
+            res.redirectMode === 'instant' &&
+            /^https?:\/\//i.test(res.targetUrl)
+          ) {
+            window.location.replace(res.targetUrl);
+            return;
+          }
+          setLoading(false);
         }
-        setLoading(false);
       })
       .catch(() => {
         if (!cancelled) {
@@ -140,8 +149,39 @@ export const WatchPage: React.FC<WatchPageProps> = ({
   const encodedLineUrl = encodeURIComponent(lineWatchUrl);
   const encodedTitle = encodeURIComponent(item.title);
   const typeLabel =
-    item.mediaType === 'video' ? 'فيديو' : item.mediaType === 'gif' ? 'صورة متحركة GIF' : 'صورة';
+    item.mediaType === 'video'
+      ? 'فيديو'
+      : item.mediaType === 'gif'
+        ? 'صورة متحركة GIF'
+        : item.mediaType === 'link'
+          ? 'بطاقة رابط خارجي'
+          : 'صورة';
   const sourceLabel = item.sourceType === 'gdrive' ? 'Google Drive' : 'رابط مباشر';
+
+  if (
+    item.mediaType === 'link' &&
+    item.redirectMode === 'instant' &&
+    !previewLink &&
+    /^https?:\/\//i.test(item.targetUrl)
+  ) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-xl p-8 text-center space-y-4">
+          <ExternalLink className="w-9 h-9 text-teal-400 mx-auto" />
+          <h1 className="text-lg font-semibold leading-snug">{item.title}</h1>
+          <p className="text-xs text-slate-400">جاري تحويلك تلقائياً إلى الرابط المطلوب...</p>
+          <a
+            href={item.targetUrl}
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-lg transition-colors"
+          >
+            <ExternalLink className="w-4 h-4" />
+            <span>الانتقال الآن</span>
+          </a>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -331,6 +371,30 @@ export const WatchPage: React.FC<WatchPageProps> = ({
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed whitespace-pre-line border-t border-slate-800 pt-4">
               {item.description}
             </p>
+          )}
+
+          {item.mediaType === 'link' && /^https?:\/\//i.test(item.targetUrl) && (
+            <div className="border-t border-slate-800 pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-xs text-slate-400">
+                  {item.redirectMode === 'instant'
+                    ? 'معاينة: عند فتح الرابط الحقيقي سيتم التحويل تلقائياً إلى:'
+                    : 'الرابط الخارجي المرفق بهذا الموضوع:'}
+                </p>
+                <p className="text-xs font-mono text-teal-400 truncate" dir="ltr">
+                  {item.targetUrl}
+                </p>
+              </div>
+              <a
+                href={item.targetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>الانتقال إلى الرابط</span>
+              </a>
+            </div>
           )}
 
           {!previewLink && (

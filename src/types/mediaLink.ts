@@ -1,5 +1,6 @@
-export type MediaType = 'video' | 'image' | 'gif';
+export type MediaType = 'video' | 'image' | 'gif' | 'link';
 export type SourceType = 'gdrive' | 'direct';
+export type RedirectMode = 'instant' | 'page';
 
 export const LINK_CONSTRAINTS = {
   ID_MIN: 4,
@@ -24,6 +25,8 @@ export interface MediaLink {
   gdriveFileId: string;
   resolvedMediaUrl: string;
   thumbnailUrl: string;
+  targetUrl: string;
+  redirectMode: RedirectMode;
   createdAt?: number;
   updatedAt?: number;
 }
@@ -34,4 +37,6 @@ export interface MediaLinkDraft {
   mediaType: MediaType;
   originalUrl: string;
   customThumbnailUrl: string;
+  targetUrl: string;
+  redirectMode: RedirectMode;
 }

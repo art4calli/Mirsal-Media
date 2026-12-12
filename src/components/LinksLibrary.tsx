@@ -114,6 +114,7 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
                 { value: 'video', label: 'فيديو' },
                 { value: 'image', label: 'صورة' },
                 { value: 'gif', label: 'GIF' },
+                { value: 'link', label: 'رابط خارجي' },
               ] as const
             ).map((tab) => (
               <button
@@ -183,7 +184,15 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredLinks.map((item) => {
             const typeText =
-              item.mediaType === 'video' ? 'فيديو' : item.mediaType === 'gif' ? 'GIF' : 'صورة';
+              item.mediaType === 'video'
+                ? 'فيديو'
+                : item.mediaType === 'gif'
+                  ? 'GIF'
+                  : item.mediaType === 'link'
+                    ? item.redirectMode === 'instant'
+                      ? 'رابط خارجي (فتح فوري)'
+                      : 'رابط خارجي (صفحة)'
+                    : 'صورة';
             const sourceText = item.sourceType === 'gdrive' ? 'Google Drive' : 'رابط مباشر';
             const dateText = item.createdAt
               ? new Date(item.createdAt).toLocaleDateString('ar-SA')
@@ -211,6 +220,8 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
                       <div className="w-full h-full bg-gradient-to-br from-slate-800 to-teal-950 flex items-center justify-center text-teal-400">
                         {item.mediaType === 'video' ? (
                           <Film className="w-8 h-8" />
+                        ) : item.mediaType === 'link' ? (
+                          <ExternalLink className="w-8 h-8" />
                         ) : (
                           <ImageIcon className="w-8 h-8" />
                         )}
