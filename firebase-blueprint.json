@@ -1,0 +1,103 @@
+{
+  "entities": {
+    "MediaLink": {
+      "title": "MediaLink",
+      "description": "A shareable video, image, or GIF topic with Open Graph social preview metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 4,
+          "maxLength": 64,
+          "description": "Short URL-safe document identifier"
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the creator who owns this link"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Topic headline shown in social previews and watch page"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Topic description shown below the headline"
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["video", "image", "gif"],
+          "description": "Primary media format"
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["gdrive", "direct"],
+          "description": "Whether the source is Google Drive or a direct media URL"
+        },
+        "originalUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 2048,
+          "description": "Original pasted URL"
+        },
+        "gdriveFileId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "Extracted Google Drive file ID if sourceType is gdrive"
+        },
+        "resolvedMediaUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 2048,
+          "description": "Resolved playable or viewable media URL"
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2048,
+          "description": "Cover thumbnail URL used for Open Graph preview cards"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "description",
+        "mediaType",
+        "sourceType",
+        "originalUrl",
+        "gdriveFileId",
+        "resolvedMediaUrl",
+        "thumbnailUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/links/{linkId}": {
+      "schema": {
+        "$ref": "#/entities/MediaLink"
+      },
+      "description": "Publicly viewable shared media link pages, writable only by their authenticated owner."
+    }
+  }
+}

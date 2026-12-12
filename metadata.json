@@ -1,0 +1,6 @@
+{
+  "name": "مِرسال — Mirsal Media Links",
+  "description": "أنشئ روابط مشاركة ذكية للفيديو والصور وروابط Google Drive مع بطاقات معاينة احترافية لواتساب وتلغرام ولاين.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,23 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/share.ts": {
+      "includeFiles": "{dist/index.html,firebase-applet-config.json}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/media/thumb/:fileId",
+      "destination": "/api/thumb?fileId=:fileId"
+    },
+    {
+      "source": "/v/:id",
+      "destination": "/api/share?id=:id"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOwnerId(uid) {
+      return uid is string && uid.size() >= 1 && uid.size() <= 128 && uid.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidUrl(url) {
+      return url is string && url.size() >= 8 && url.size() <= 2048 && url.matches('^https?://.*');
+    }
+
+    function isValidOptionalUrl(url) {
+      return url is string && url.size() <= 2048 && (url.size() == 0 || url.matches('^https?://.*') || url.matches('^/.*'));
+    }
+
+    function isValidMediaLink(data) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'title', 'description', 'mediaType',
+        'sourceType', 'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
+        'thumbnailUrl', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'title', 'description', 'mediaType',
+        'sourceType', 'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
+        'thumbnailUrl', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.id)
+      && isValidOwnerId(data.ownerId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+      && data.description is string && data.description.size() <= 500
+      && data.mediaType in ['video', 'image', 'gif']
+      && data.sourceType in ['gdrive', 'direct']
+      && isValidUrl(data.originalUrl)
+      && data.gdriveFileId is string && data.gdriveFileId.size() <= 128 && (data.gdriveFileId.size() == 0 || data.gdriveFileId.matches('^[a-zA-Z0-9_\\-]+$'))
+      && isValidUrl(data.resolvedMediaUrl)
+      && isValidOptionalUrl(data.thumbnailUrl)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /links/{linkId} {
+      allow get: if isValidId(linkId);
+
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(linkId)
+        && isValidMediaLink(incoming())
+        && incoming().id == linkId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(linkId)
+        && resource != null
+        && existing().ownerId == request.auth.uid
+        && isValidMediaLink(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'mediaType', 'sourceType',
+          'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
+          'thumbnailUrl', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(linkId)
+        && resource != null
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

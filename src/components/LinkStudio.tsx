@@ -1,0 +1,489 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  Check,
+  Copy,
+  Eye,
+  Film,
+  Image as ImageIcon,
+  Link2,
+  Loader2,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { inferMediaTypeFromUrl, parseMediaInput } from '../lib/mediaParser';
+import { createMediaLink, updateMediaLink } from '../lib/linksService';
+import { LINK_CONSTRAINTS, MediaLink, MediaType } from '../types/mediaLink';
+import { SocialPreviewSimulator } from './SocialPreviewSimulator';
+
+interface LinkStudioProps {
+  user: User | null;
+  authReady: boolean;
+  editingLink: MediaLink | null;
+  onCancelEdit: () => void;
+  onSaved: (link: MediaLink, isNew: boolean) => void;
+  onPreviewWatch: (draftLink: MediaLink) => void;
+  onRequireSignIn: () => Promise<User | null>;
+}
+
+const DEMO_PRESETS: Array<{
+  label: string;
+  title: string;
+  description: string;
+  mediaType: MediaType;
+  originalUrl: string;
+  customThumbnailUrl: string;
+}> = [
+  {
+    label: 'نموذج فيديو مباشر (MP4)',
+    title: 'جولة في استوديو الإنتاج والمونتاج الاحترافي',
+    description:
+      'عرض سريع لتجهيزات الاستوديو والإضاءة السينمائية وكيفية ضبط المعاينة قبل النشر.',
+    mediaType: 'video',
+    originalUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+    customThumbnailUrl: '/src/assets/images/demo_studio_reel_1797050447197.jpg',
+  },
+  {
+    label: 'نموذج صورة معمارية',
+    title: 'جناح صحراوي بتصميم معماري هادئ عند الغروب',
+    description:
+      'لقطة معمارية تبرز انعكاسات المياه على الحجر الطبيعي وقت الغروب بدقة عالية.',
+    mediaType: 'image',
+    originalUrl: '/src/assets/images/demo_visual_showcase_1797050449068.jpg',
+    customThumbnailUrl: '',
+  },
+];
+
+export const LinkStudio: React.FC<LinkStudioProps> = ({
+  user,
+  authReady,
+  editingLink,
+  onCancelEdit,
+  onSaved,
+  onPreviewWatch,
+  onRequireSignIn,
+}) => {
+  const [originalUrl, setOriginalUrl] = useState('');
+  const [mediaType, setMediaType] = useState<MediaType>('video');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [customThumbnailUrl, setCustomThumbnailUrl] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lastSavedLink, setLastSavedLink] = useState<MediaLink | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  useEffect(() => {
+    if (editingLink) {
+      setOriginalUrl(editingLink.originalUrl);
+      setMediaType(editingLink.mediaType);
+      setTitle(editingLink.title);
+      setDescription(editingLink.description);
+      setCustomThumbnailUrl(
+        editingLink.sourceType === 'gdrive' &&
+          editingLink.thumbnailUrl === `/api/media/thumb/${editingLink.gdriveFileId}.jpg`
+          ? ''
+          : editingLink.thumbnailUrl,
+      );
+      setErrorMsg(null);
+      setLastSavedLink(null);
+    }
+  }, [editingLink]);
+
+  const parsed = useMemo(
+    () => parseMediaInput(originalUrl, mediaType, customThumbnailUrl),
+    [originalUrl, mediaType, customThumbnailUrl],
+  );
+
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://mirsal.vercel.app';
+
+  const previewShareId = editingLink?.id || lastSavedLink?.id || 'demo1234';
+  const liveShareUrl = `${origin}/v/${previewShareId}`;
+
+  const absoluteThumbForSimulator = useMemo(() => {
+    if (!parsed.thumbnailUrl) return '';
+    if (parsed.thumbnailUrl.startsWith('/')) {
+      return `${origin}${parsed.thumbnailUrl}`;
+    }
+    return parsed.thumbnailUrl;
+  }, [parsed.thumbnailUrl, origin]);
+
+  const handleUrlChange = (val: string) => {
+    setOriginalUrl(val);
+    setErrorMsg(null);
+    const inferred = inferMediaTypeFromUrl(val, mediaType);
+    if (val.trim() && inferred !== mediaType) {
+      setMediaType(inferred);
+    }
+  };
+
+  const applyDemoPreset = (preset: (typeof DEMO_PRESETS)[number]) => {
+    const absoluteUrl = preset.originalUrl.startsWith('/')
+      ? `${origin}${preset.originalUrl}`
+      : preset.originalUrl;
+    const absoluteThumb = preset.customThumbnailUrl.startsWith('/')
+      ? `${origin}${preset.customThumbnailUrl}`
+      : preset.customThumbnailUrl;
+
+    setOriginalUrl(absoluteUrl);
+    setMediaType(preset.mediaType);
+    setTitle(preset.title);
+    setDescription(preset.description);
+    setCustomThumbnailUrl(absoluteThumb);
+    setErrorMsg(null);
+  };
+
+  const handleOpenPreviewWatch = () => {
+    if (!parsed.isValid) {
+      setErrorMsg(parsed.errorMessage || 'أدخل رابطاً صالحاً للمعاينة.');
+      return;
+    }
+    onPreviewWatch({
+      id: previewShareId,
+      ownerId: user?.uid || 'preview',
+      title: title.trim() || 'معاينة الموضوع',
+      description: description.trim(),
+      mediaType: parsed.mediaType,
+      sourceType: parsed.sourceType,
+      originalUrl: originalUrl.trim(),
+      gdriveFileId: parsed.gdriveFileId,
+      resolvedMediaUrl: parsed.resolvedMediaUrl,
+      thumbnailUrl: parsed.thumbnailUrl,
+    });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (!parsed.isValid) {
+      setErrorMsg(parsed.errorMessage || 'يرجى التحقق من الرابط المدخل.');
+      return;
+    }
+
+    if (!title.trim()) {
+      setErrorMsg('يرجى كتابة عنوان الموضوع.');
+      return;
+    }
+
+    let activeUser = user;
+    if (!activeUser) {
+      activeUser = await onRequireSignIn();
+      if (!activeUser) {
+        setErrorMsg('يرجى تسجيل الدخول بحساب Google لحفظ الرابط وتوليد رابط مشاركة عام.');
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      if (editingLink) {
+        const updates = await updateMediaLink(editingLink.id, {
+          title,
+          description,
+          mediaType,
+          originalUrl,
+          customThumbnailUrl,
+        });
+        const updatedItem: MediaLink = { ...editingLink, ...updates };
+        setLastSavedLink(updatedItem);
+        onSaved(updatedItem, false);
+      } else {
+        const created = await createMediaLink(activeUser.uid, {
+          title,
+          description,
+          mediaType,
+          originalUrl,
+          customThumbnailUrl,
+        });
+        setLastSavedLink(created);
+        onSaved(created, true);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'تعذر حفظ الرابط. حاول مرة أخرى.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCopyGenerated = async () => {
+    if (!lastSavedLink) return;
+    const url = `${origin}/v/${lastSavedLink.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const resetForm = () => {
+    setOriginalUrl('');
+    setTitle('');
+    setDescription('');
+    setCustomThumbnailUrl('');
+    setMediaType('video');
+    setErrorMsg(null);
+    setLastSavedLink(null);
+    onCancelEdit();
+  };
+
+  return (
+    <section id="studio" className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      {/* Form Column */}
+      <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">
+              {editingLink ? 'تعديل رابط الموضوع' : 'إنشاء رابط مشاركة ذكي'}
+            </h1>
+            <p className="text-xs text-slate-500 mt-1">
+              الصق رابط Google Drive أو رابط فيديو/صورة مباشر لتوليد صفحة معاينة احترافية
+            </p>
+          </div>
+          {editingLink && (
+            <button
+              type="button"
+              onClick={resetForm}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>إلغاء التعديل</span>
+            </button>
+          )}
+        </div>
+
+        {/* Quick Demo Presets */}
+        {!editingLink && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-slate-500">تجربة سريعة:</span>
+            {DEMO_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => applyDemoPreset(preset)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{preset.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-5">
+          {/* Media Type Selector */}
+          <div className="space-y-2">
+            <label className="block text-sm font-medium text-slate-800">نوع المحتوى</label>
+            <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 rounded-lg">
+              {(
+                [
+                  { value: 'video', label: 'فيديو', icon: Film },
+                  { value: 'image', label: 'صورة ثابتة', icon: ImageIcon },
+                  { value: 'gif', label: 'صورة GIF', icon: ImageIcon },
+                ] as const
+              ).map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setMediaType(value)}
+                  className={`flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    mediaType === value
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Source URL */}
+          <div className="space-y-2">
+            <label htmlFor="media-url" className="block text-sm font-medium text-slate-800">
+              رابط الفيديو أو الصورة (يدعم Google Drive والروابط المباشرة)
+            </label>
+            <div className="relative">
+              <input
+                id="media-url"
+                type="url"
+                dir="ltr"
+                value={originalUrl}
+                onChange={(e) => handleUrlChange(e.target.value)}
+                placeholder="https://drive.google.com/file/d/.../view  أو  https://example.com/video.mp4"
+                className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 font-mono text-slate-800 placeholder:text-slate-400"
+              />
+              <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+
+            {originalUrl.trim() && parsed.isValid && (
+              <div className="text-xs leading-relaxed">
+                {parsed.sourceType === 'gdrive' ? (
+                  <p className="text-teal-800">
+                    تم التعرف على رابط Google Drive · المعرف:{' '}
+                    <span className="font-mono">{parsed.gdriveFileId}</span> · تذكير: تأكد أن مشاركة الملف مضبوطة على «أي شخص لديه الرابط».
+                  </p>
+                ) : (
+                  <p className="text-slate-600">
+                    رابط مباشر ·{' '}
+                    {parsed.canInlinePlayInTelegram
+                      ? 'صيغة MP4 تدعم التشغيل المباشر داخل تلغرام وديسكورد.'
+                      : 'سيتم تضمين الوسيط داخل صفحة المشاهدة وبطاقة المعاينة.'}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Topic Title */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label htmlFor="topic-title" className="block text-sm font-medium text-slate-800">
+                الموضوع (العنوان)
+              </label>
+              <span className="text-xs text-slate-400 tabular-nums">
+                {title.length} / {LINK_CONSTRAINTS.TITLE_MAX}
+              </span>
+            </div>
+            <input
+              id="topic-title"
+              type="text"
+              maxLength={LINK_CONSTRAINTS.TITLE_MAX}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="مثال: شرح طريقة استخدام الأداة الجديدة خطوة بخطوة"
+              className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 text-slate-900 placeholder:text-slate-400"
+            />
+          </div>
+
+          {/* Description */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label htmlFor="topic-desc" className="block text-sm font-medium text-slate-800">
+                الوصف
+              </label>
+              <span className="text-xs text-slate-400 tabular-nums">
+                {description.length} / {LINK_CONSTRAINTS.DESCRIPTION_MAX}
+              </span>
+            </div>
+            <textarea
+              id="topic-desc"
+              rows={3}
+              maxLength={LINK_CONSTRAINTS.DESCRIPTION_MAX}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="وصف مختصر يظهر أسفل العنوان في بطاقة واتساب وتلغرام ولاين..."
+              className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 text-slate-900 placeholder:text-slate-400 resize-y"
+            />
+          </div>
+
+          {/* Optional Custom Thumbnail */}
+          <div className="space-y-2">
+            <label htmlFor="custom-thumb" className="block text-sm font-medium text-slate-800">
+              صورة الغلاف المخصصة (اختياري — تدعم JPG / PNG / GIF أو رابط Drive)
+            </label>
+            <input
+              id="custom-thumb"
+              type="url"
+              dir="ltr"
+              value={customThumbnailUrl}
+              onChange={(e) => setCustomThumbnailUrl(e.target.value)}
+              placeholder="اتركه فارغاً لاستخراج صورة الغلاف تلقائياً من Google Drive"
+              className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 font-mono text-slate-800 placeholder:text-slate-400"
+            />
+          </div>
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed"
+            >
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Action Buttons */}
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="submit"
+              disabled={submitting || !authReady}
+              className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>
+                {editingLink
+                  ? 'حفظ التعديلات'
+                  : user
+                    ? 'حفظ وتوليد رابط المشاركة'
+                    : 'تسجيل الدخول بـ Google وحفظ الرابط'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenPreviewWatch}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Eye className="w-4 h-4" />
+              <span>معاينة صفحة الفيديو</span>
+            </button>
+          </div>
+        </form>
+
+        {/* Success Share Bar */}
+        {lastSavedLink && (
+          <div className="border-t border-slate-200 pt-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-teal-800">
+                تم تجهيز رابط المشاركة بنجاح
+              </span>
+              <a
+                href={`/v/${lastSavedLink.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-medium text-slate-700 hover:text-slate-900 underline"
+              >
+                فتح الصفحة في تبويب جديد
+              </a>
+            </div>
+            <div className="flex items-center gap-2 p-2 bg-slate-50 border border-slate-200 rounded-lg">
+              <input
+                type="text"
+                readOnly
+                dir="ltr"
+                value={`${origin}/v/${lastSavedLink.id}`}
+                className="flex-1 bg-transparent text-xs font-mono text-slate-800 px-2 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleCopyGenerated}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedUrl ? 'تم النسخ' : 'نسخ الرابط'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Live Preview Simulator Column */}
+      <div className="lg:col-span-6">
+        <SocialPreviewSimulator
+          title={title}
+          description={description}
+          mediaType={mediaType}
+          sourceType={parsed.sourceType}
+          thumbnailUrl={absoluteThumbForSimulator}
+          resolvedMediaUrl={parsed.resolvedMediaUrl}
+          shareUrl={liveShareUrl}
+        />
+      </div>
+    </section>
+  );
+};

@@ -1,0 +1,142 @@
+import fs from 'fs';
+import path from 'path';
+import type { IncomingMessage, ServerResponse } from 'http';
+
+interface VercelRequest extends IncomingMessage {
+  query: Record<string, string | string[] | undefined>;
+}
+
+interface VercelResponse extends ServerResponse {
+  status: (code: number) => VercelResponse;
+  send: (body: string) => void;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function getStringField(
+  fields: Record<string, { stringValue?: string }> | undefined,
+  key: string,
+): string {
+  return fields?.[key]?.stringValue ?? '';
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  const rawId = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
+  const linkId = String(rawId || '');
+
+  const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+  const origin = host ? `${proto}://${host}` : '';
+
+  let html = '';
+  const distIndexPath = path.resolve(process.cwd(), 'dist', 'index.html');
+  if (fs.existsSync(distIndexPath)) {
+    html = fs.readFileSync(distIndexPath, 'utf-8');
+  } else if (origin) {
+    const resp = await fetch(`${origin}/index.html`);
+    html = await resp.text();
+  }
+
+  if (!html) {
+    res.status(500).send('Application shell not found');
+    return;
+  }
+
+  const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+  if (fs.existsSync(cfgPath) && /^[a-zA-Z0-9_-]{4,64}$/.test(linkId)) {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as {
+        projectId: string;
+        apiKey: string;
+        firestoreDatabaseId: string;
+      };
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        cfg.projectId,
+      )}/databases/${encodeURIComponent(
+        cfg.firestoreDatabaseId || '(default)',
+      )}/documents/links/${encodeURIComponent(linkId)}?key=${encodeURIComponent(cfg.apiKey)}`;
+
+      const docResp = await fetch(url);
+      if (docResp.ok) {
+        const json = (await docResp.json()) as {
+          fields?: Record<string, { stringValue?: string }>;
+        };
+        const fields = json.fields;
+        if (fields) {
+          const title = escapeHtmlAttr(getStringField(fields, 'title') || 'مِرسال');
+          const desc = escapeHtmlAttr(
+            getStringField(fields, 'description') || 'شاهد المحتوى عبر مِرسال.',
+          );
+          const mediaType = getStringField(fields, 'mediaType') || 'video';
+          const sourceType = getStringField(fields, 'sourceType') || 'direct';
+          const gdriveFileId = getStringField(fields, 'gdriveFileId');
+          const resolvedMediaUrl = getStringField(fields, 'resolvedMediaUrl');
+          const rawThumb = getStringField(fields, 'thumbnailUrl');
+
+          let absoluteThumb = rawThumb;
+          if (rawThumb.startsWith('/') && origin) {
+            absoluteThumb = `${origin}${rawThumb}`;
+          } else if (!rawThumb && sourceType === 'gdrive' && gdriveFileId && origin) {
+            absoluteThumb = `${origin}/api/media/thumb/${encodeURIComponent(gdriveFileId)}.jpg`;
+          }
+
+          const pageUrl = origin ? `${origin}/v/${encodeURIComponent(linkId)}` : `/v/${linkId}`;
+          const isDirectMp4 =
+            mediaType === 'video' &&
+            sourceType === 'direct' &&
+            /\.mp4(\?|$)/i.test(resolvedMediaUrl);
+
+          const metaLines = [
+            `<title>${title} — مِرسال</title>`,
+            `<meta name="description" content="${desc}" />`,
+            `<meta property="og:site_name" content="مِرسال · Mirsal" />`,
+            `<meta property="og:title" content="${title}" />`,
+            `<meta property="og:description" content="${desc}" />`,
+            `<meta property="og:url" content="${escapeHtmlAttr(pageUrl)}" />`,
+            `<meta property="og:type" content="${mediaType === 'video' ? 'video.other' : 'website'}" />`,
+          ];
+
+          if (absoluteThumb) {
+            metaLines.push(`<meta property="og:image" content="${escapeHtmlAttr(absoluteThumb)}" />`);
+            metaLines.push(`<meta property="og:image:secure_url" content="${escapeHtmlAttr(absoluteThumb)}" />`);
+            metaLines.push(`<meta property="og:image:width" content="1200" />`);
+            metaLines.push(`<meta property="og:image:height" content="630" />`);
+            metaLines.push(`<meta name="twitter:image" content="${escapeHtmlAttr(absoluteThumb)}" />`);
+          }
+
+          if (isDirectMp4 && resolvedMediaUrl) {
+            const safeVideo = escapeHtmlAttr(resolvedMediaUrl);
+            metaLines.push(`<meta property="og:video" content="${safeVideo}" />`);
+            metaLines.push(`<meta property="og:video:url" content="${safeVideo}" />`);
+            metaLines.push(`<meta property="og:video:secure_url" content="${safeVideo}" />`);
+            metaLines.push(`<meta property="og:video:type" content="video/mp4" />`);
+            metaLines.push(`<meta name="twitter:card" content="player" />`);
+            metaLines.push(`<meta name="twitter:player:stream" content="${safeVideo}" />`);
+          } else {
+            metaLines.push(`<meta name="twitter:card" content="summary_large_image" />`);
+          }
+
+          html = html
+            .replace(/<title>[\s\S]*?<\/title>/i, '')
+            .replace(/<meta\s+name="description"[^>]*>/gi, '')
+            .replace(/<meta\s+property="og:[^"]+"[^>]*>/gi, '')
+            .replace(/<meta\s+name="twitter:[^"]+"[^>]*>/gi, '')
+            .replace('</head>', `  ${metaLines.join('\n    ')}\n  </head>`);
+        }
+      }
+    } catch {
+      // Fallback to base shell if Firestore fetch fails
+    }
+  }
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 's-maxage=60, stale-while-revalidate=300');
+  res.status(200).send(html);
+}
