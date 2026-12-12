@@ -1,8 +1,16 @@
 import React, { useState } from 'react';
-import { Code2, ChevronDown, ChevronUp, ExternalLink, Film, Image as ImageIcon, Play } from 'lucide-react';
+import {
+  Code2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Film,
+  Image as ImageIcon,
+  Play,
+} from 'lucide-react';
 import { MediaType, RedirectMode, SourceType } from '../types/mediaLink';
 
-type PlatformTab = 'whatsapp' | 'telegram' | 'line';
+type PlatformTab = 'whatsapp' | 'telegram' | 'line' | 'facebook' | 'x' | 'discord';
 
 interface SocialPreviewSimulatorProps {
   title: string;
@@ -84,58 +92,44 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">محاكي المعاينة في المحادثات</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            شاهد كيف سيظهر رابطك قبل إرساله إلى قنوات التواصل
+            شاهد كيف سيظهر رابطك قبل إرساله إلى قنوات التواصل ومنصات النشر
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={platform === 'whatsapp'}
-            onClick={() => setPlatform('whatsapp')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              platform === 'whatsapp'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            واتساب
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={platform === 'telegram'}
-            onClick={() => setPlatform('telegram')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              platform === 'telegram'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            تلغرام
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={platform === 'line'}
-            onClick={() => setPlatform('line')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              platform === 'line'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            لاين (LINE)
-          </button>
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg" role="tablist">
+          {(
+            [
+              { id: 'whatsapp', label: 'واتساب' },
+              { id: 'telegram', label: 'تلغرام' },
+              { id: 'line', label: 'لاين (LINE)' },
+              { id: 'facebook', label: 'فيسبوك' },
+              { id: 'x', label: 'إكس (X)' },
+              { id: 'discord', label: 'ديسكورد' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={platform === tab.id}
+              onClick={() => setPlatform(tab.id)}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                platform === tab.id
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Chat Backdrop */}
+      {/* WhatsApp */}
       {platform === 'whatsapp' && (
         <div className="rounded-xl bg-[#EFEAE2] p-4 sm:p-5 border border-slate-200/80">
           <div className="max-w-sm mr-auto bg-[#D9FDD3] rounded-xl rounded-tr-sm p-2 shadow-sm space-y-2">
@@ -161,11 +155,12 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
             </div>
           </div>
           <p className="text-xs text-slate-600 mt-3 leading-relaxed">
-            في واتساب: تظهر الصورة المصغرة الكبيرة والعنوان والوصف تلقائياً، وعند الضغط يفتح الفيديو في صفحة المشاهدة.
+            في واتساب: تظهر الصورة المصغرة الكبيرة والعنوان والوصف تلقائياً، وعند الضغط يفتح المحتوى أو الرابط المستهدف.
           </p>
         </div>
       )}
 
+      {/* Telegram */}
       {platform === 'telegram' && (
         <div className="rounded-xl bg-[#E6EBEE] p-4 sm:p-5 border border-slate-200/80">
           <div className="max-w-sm mr-auto bg-white rounded-xl rounded-tr-sm p-3 shadow-sm space-y-2.5">
@@ -186,7 +181,7 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
                   ? 'يدعم التشغيل المباشر داخل المحادثة (MP4)'
                   : mediaType === 'gif'
                     ? 'يدعم عرض الصورة المتحركة داخل المحادثة'
-                    : 'بطاقة معاينة كبيرة تفتح صفحة المشاهدة'}
+                    : 'بطاقة معاينة كبيرة تفتح صفحة الموضوع'}
               </span>
               <span className="tabular-nums">20:45</span>
             </div>
@@ -194,6 +189,7 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
         </div>
       )}
 
+      {/* LINE */}
       {platform === 'line' && (
         <div className="rounded-xl bg-[#7494C0] p-4 sm:p-5">
           <div className="max-w-sm mr-auto bg-[#8DE055] rounded-2xl rounded-tr-sm p-2.5 shadow-sm space-y-2">
@@ -213,6 +209,68 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
           </div>
           <p className="text-xs text-white/95 mt-3 leading-relaxed">
             في لاين (LINE): إضافة <span className="font-mono">?openExternalBrowser=1</span> تجعل التطبيق يفتح الرابط في Chrome أو Safari الخارجي مباشرة بدلاً من المتصفح الداخلي.
+          </p>
+        </div>
+      )}
+
+      {/* Facebook */}
+      {platform === 'facebook' && (
+        <div className="rounded-xl bg-[#F0F2F5] p-4 sm:p-5 border border-slate-200/80">
+          <div className="max-w-md mx-auto bg-white border border-slate-200 rounded-lg overflow-hidden shadow-sm">
+            {renderThumbVisual('aspect-[1.91/1]')}
+            <div className="bg-[#F2F3F5] px-3.5 py-2.5 border-t border-slate-200 space-y-1">
+              <p className="text-[11px] text-slate-500 font-mono uppercase truncate" dir="ltr">
+                {displayDomain}
+              </p>
+              <p className="text-sm font-semibold text-slate-900 line-clamp-1">{displayTitle}</p>
+              <p className="text-xs text-slate-600 line-clamp-1">{displayDesc}</p>
+            </div>
+          </div>
+          <p className="text-xs text-slate-600 mt-3 leading-relaxed">
+            في فيسبوك: يظهر الرابط كبطاقة عريضة (1.91:1) مع اسم النطاق والعنوان والوصف أسفل الصورة.
+          </p>
+        </div>
+      )}
+
+      {/* X (Twitter) */}
+      {platform === 'x' && (
+        <div className="rounded-xl bg-white p-4 sm:p-5 border border-slate-200">
+          <div className="max-w-md mx-auto space-y-2">
+            <div className="rounded-2xl overflow-hidden border border-slate-200 relative">
+              {renderThumbVisual('aspect-video')}
+              <div className="bg-white px-3.5 py-2.5 border-t border-slate-200 space-y-0.5">
+                <p className="text-[11px] text-slate-500 font-mono truncate" dir="ltr">
+                  {displayDomain}
+                </p>
+                <p className="text-sm font-medium text-slate-900 line-clamp-1">{displayTitle}</p>
+                <p className="text-xs text-slate-500 line-clamp-1">{displayDesc}</p>
+              </div>
+            </div>
+          </div>
+          <p className="text-xs text-slate-600 mt-3 leading-relaxed">
+            في إكس (X): تعتمد المنصة على وسم <span className="font-mono">twitter:card</span> لإظهار البطاقة الكبيرة مع الصورة والعنوان.
+          </p>
+        </div>
+      )}
+
+      {/* Discord */}
+      {platform === 'discord' && (
+        <div className="rounded-xl bg-[#313338] p-4 sm:p-5 text-slate-100">
+          <div className="max-w-md space-y-2">
+            <span className="block text-xs text-[#00A8FC] underline font-mono truncate" dir="ltr">
+              {shareUrl}
+            </span>
+            <div className="bg-[#2B2D31] border border-[#1E1F22] rounded-lg p-3 space-y-2">
+              <p className="text-xs text-slate-400">مِرسال · Mirsal</p>
+              <p className="text-sm font-semibold text-[#00A8FC] leading-snug">{displayTitle}</p>
+              <p className="text-xs text-slate-300 line-clamp-2 leading-relaxed">{displayDesc}</p>
+              <div className="rounded-md overflow-hidden border border-white/10">
+                {renderThumbVisual('aspect-video')}
+              </div>
+            </div>
+          </div>
+          <p className="text-xs text-slate-300 mt-3 leading-relaxed">
+            في ديسكورد: يدعم عرض البطاقات الغنية وتشغيل ملفات MP4 وGIF المباشرة داخل المحادثة فوراً.
           </p>
         </div>
       )}
@@ -242,7 +300,7 @@ export const SocialPreviewSimulator: React.FC<SocialPreviewSimulatorProps> = ({
         >
           <span className="inline-flex items-center gap-1.5">
             <Code2 className="w-4 h-4 text-teal-700" />
-            <span>معاينة وسوم Open Graph التي يقرأها واتساب وتلغرام ولاين</span>
+            <span>معاينة وسوم Open Graph لجميع المنصات</span>
           </span>
           {showMeta ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
         </button>

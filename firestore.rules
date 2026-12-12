@@ -37,29 +37,42 @@ service cloud.firestore {
       return url is string && url.size() <= 2048 && (url.size() == 0 || url.matches('^https?://.*') || url.matches('^/.*'));
     }
 
+    function isValidAttachment(item) {
+      return item is map
+        && item.keys().hasAll(['type', 'url', 'label'])
+        && item.keys().hasOnly(['type', 'url', 'label'])
+        && item.type in ['image', 'video', 'audio']
+        && isValidUrl(item.url)
+        && item.label is string && item.label.size() <= 100;
+    }
+
     function isValidMediaLink(data) {
       return data.keys().hasAll([
         'id', 'ownerId', 'title', 'description', 'mediaType',
         'sourceType', 'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
-        'thumbnailUrl', 'targetUrl', 'redirectMode', 'createdAt', 'updatedAt'
+        'thumbnailUrl', 'targetUrl', 'redirectMode', 'attachments',
+        'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'id', 'ownerId', 'title', 'description', 'mediaType',
         'sourceType', 'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
-        'thumbnailUrl', 'targetUrl', 'redirectMode', 'createdAt', 'updatedAt'
+        'thumbnailUrl', 'targetUrl', 'redirectMode', 'attachments',
+        'createdAt', 'updatedAt'
       ])
       && isValidId(data.id)
       && isValidOwnerId(data.ownerId)
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
       && data.description is string && data.description.size() <= 500
       && data.mediaType in ['video', 'image', 'gif', 'link']
-      && data.sourceType in ['gdrive', 'direct']
+      && data.sourceType in ['gdrive', 'youtube', 'direct']
       && isValidUrl(data.originalUrl)
       && data.gdriveFileId is string && data.gdriveFileId.size() <= 128 && (data.gdriveFileId.size() == 0 || data.gdriveFileId.matches('^[a-zA-Z0-9_\\-]+$'))
       && isValidUrl(data.resolvedMediaUrl)
       && isValidOptionalUrl(data.thumbnailUrl)
       && (data.mediaType == 'link' ? isValidUrl(data.targetUrl) : isValidOptionalUrl(data.targetUrl))
       && data.redirectMode in ['instant', 'page']
+      && data.attachments is list && data.attachments.size() <= 10
+      && (data.attachments.size() == 0 || isValidAttachment(data.attachments[0]))
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -89,7 +102,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'description', 'mediaType', 'sourceType',
           'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
-          'thumbnailUrl', 'targetUrl', 'redirectMode', 'updatedAt'
+          'thumbnailUrl', 'targetUrl', 'redirectMode', 'attachments', 'updatedAt'
         ]);
 
       allow delete: if isVerifiedUser()

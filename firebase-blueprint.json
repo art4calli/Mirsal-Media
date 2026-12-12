@@ -1,8 +1,33 @@
 {
   "entities": {
+    "MediaAttachment": {
+      "title": "MediaAttachment",
+      "description": "Additional image, video, or audio item displayed on a topic watch page.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["image", "video", "audio"],
+          "description": "Attachment media kind"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 2048,
+          "description": "Attachment media URL (direct, Google Drive, or YouTube)"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Optional caption or title for this attachment"
+        }
+      },
+      "required": ["type", "url", "label"]
+    },
     "MediaLink": {
       "title": "MediaLink",
-      "description": "A shareable video, image, GIF, or external redirect card with Open Graph social preview metadata.",
+      "description": "A shareable video, image, GIF, or external redirect card with Open Graph social preview metadata and optional attachments.",
       "type": "object",
       "properties": {
         "id": {
@@ -38,8 +63,8 @@
         },
         "sourceType": {
           "type": "string",
-          "enum": ["gdrive", "direct"],
-          "description": "Whether the source is Google Drive or a direct media URL"
+          "enum": ["gdrive", "youtube", "direct"],
+          "description": "Whether the source is Google Drive, YouTube, or a direct media URL"
         },
         "originalUrl": {
           "type": "string",
@@ -76,6 +101,10 @@
           "enum": ["instant", "page"],
           "description": "Click behavior for link cards: instant redirect or landing page"
         },
+        "attachments": {
+          "type": "array",
+          "description": "Optional list of up to 10 extra images, videos, or audio files"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -100,6 +129,7 @@
         "thumbnailUrl",
         "targetUrl",
         "redirectMode",
+        "attachments",
         "createdAt",
         "updatedAt"
       ]

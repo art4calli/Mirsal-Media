@@ -6,10 +6,11 @@ import {
   ExternalLink,
   Film,
   Image as ImageIcon,
+  Music,
   Share2,
 } from 'lucide-react';
 import { getPublicMediaLink } from '../lib/linksService';
-import { buildLineExternalUrl } from '../lib/mediaParser';
+import { buildLineExternalUrl, resolveAttachmentMedia } from '../lib/mediaParser';
 import { MediaLink } from '../types/mediaLink';
 
 interface WatchPageProps {
@@ -156,7 +157,12 @@ export const WatchPage: React.FC<WatchPageProps> = ({
         : item.mediaType === 'link'
           ? 'بطاقة رابط خارجي'
           : 'صورة';
-  const sourceLabel = item.sourceType === 'gdrive' ? 'Google Drive' : 'رابط مباشر';
+  const sourceLabel =
+    item.sourceType === 'gdrive'
+      ? 'Google Drive'
+      : item.sourceType === 'youtube'
+        ? 'YouTube'
+        : 'رابط مباشر';
 
   if (
     item.mediaType === 'link' &&
@@ -182,6 +188,8 @@ export const WatchPage: React.FC<WatchPageProps> = ({
       </div>
     );
   }
+
+  const attachments = item.attachments || [];
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -220,9 +228,19 @@ export const WatchPage: React.FC<WatchPageProps> = ({
           </div>
         )}
 
-        {/* Media Stage */}
+        {/* Primary Media Stage */}
         <div className="rounded-xl overflow-hidden bg-black border border-slate-800">
-          {item.mediaType === 'video' && item.sourceType === 'gdrive' ? (
+          {item.mediaType === 'video' && item.sourceType === 'youtube' ? (
+            <div className="aspect-video w-full bg-black">
+              <iframe
+                src={item.resolvedMediaUrl}
+                title={item.title}
+                className="w-full h-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+              />
+            </div>
+          ) : item.mediaType === 'video' && item.sourceType === 'gdrive' ? (
             <div>
               <div className="aspect-video w-full bg-black">
                 {drivePlayerMode === 'embed' ? (
@@ -247,7 +265,7 @@ export const WatchPage: React.FC<WatchPageProps> = ({
               </div>
               <div className="bg-slate-900 border-t border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-slate-400">
-                  في حال تعذر التشغيل داخل الإطار (مثل خطأ 401 في المتصفح الداخلي)، جرب المشغل البديل أو افتح المصدر مباشرة:
+                  في حال تعذر التشغيل داخل الإطار، جرب المشغل البديل أو افتح المصدر مباشرة:
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -397,11 +415,97 @@ export const WatchPage: React.FC<WatchPageProps> = ({
             </div>
           )}
 
+          {/* Extra Media Attachments */}
+          {attachments.length > 0 && (
+            <div className="border-t border-slate-800 pt-5 space-y-4">
+              <h2 className="text-sm font-semibold text-slate-200">
+                مرفقات إضافية ({attachments.length})
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {attachments.map((att, idx) => {
+                  const resolved = resolveAttachmentMedia(att);
+                  return (
+                    <div
+                      key={idx}
+                      className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden flex flex-col"
+                    >
+                      {att.type === 'image' && (
+                        <a
+                          href={resolved.src}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block aspect-video bg-black overflow-hidden"
+                        >
+                          <img
+                            src={resolved.src}
+                            alt={att.label || `مرفق ${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover hover:scale-[1.02] transition-transform duration-200"
+                          />
+                        </a>
+                      )}
+
+                      {att.type === 'video' && (
+                        <div className="aspect-video bg-black">
+                          {resolved.kind === 'youtube' || resolved.kind === 'gdrive-video' ? (
+                            <iframe
+                              src={resolved.src}
+                              title={att.label || `فيديو ${idx + 1}`}
+                              className="w-full h-full border-0"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                              allowFullScreen
+                            />
+                          ) : (
+                            <video
+                              src={resolved.src}
+                              controls
+                              playsInline
+                              className="w-full h-full object-contain"
+                            />
+                          )}
+                        </div>
+                      )}
+
+                      {att.type === 'audio' && (
+                        <div className="p-4 space-y-3 bg-slate-900/50">
+                          <div className="flex items-center gap-2 text-xs text-teal-400">
+                            <Music className="w-4 h-4" />
+                            <span>ملف صوتي</span>
+                          </div>
+                          <audio src={resolved.src} controls className="w-full" />
+                          {resolved.kind === 'gdrive-audio' && (
+                            <a
+                              href={`https://drive.google.com/file/d/${encodeURIComponent(
+                                resolved.driveId,
+                              )}/view`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-white underline"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              <span>فتح الصوت في Google Drive</span>
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      {att.label && (
+                        <div className="px-3.5 py-2.5 text-xs text-slate-300 border-t border-slate-800/80">
+                          {att.label}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {!previewLink && (
             <div className="border-t border-slate-800 pt-4 flex flex-wrap items-center justify-between gap-3">
               <span className="inline-flex items-center gap-2 text-xs text-slate-400">
                 <Share2 className="w-4 h-4" />
-                <span>مشاركة سريعة في المحادثات:</span>
+                <span>مشاركة سريعة في المنصات:</span>
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 <a
@@ -427,6 +531,22 @@ export const WatchPage: React.FC<WatchPageProps> = ({
                   className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   لاين (LINE)
+                </a>
+                <a
+                  href={`https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  فيسبوك
+                </a>
+                <a
+                  href={`https://twitter.com/intent/tweet?url=${encodedUrl}&text=${encodedTitle}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  إكس (X)
                 </a>
               </div>
             </div>

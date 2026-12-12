@@ -9,12 +9,22 @@ import {
   Image as ImageIcon,
   Link2,
   Loader2,
+  Music,
+  Plus,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import { buildLineExternalUrl, inferMediaTypeFromUrl, parseMediaInput } from '../lib/mediaParser';
 import { createMediaLink, updateMediaLink } from '../lib/linksService';
-import { LINK_CONSTRAINTS, MediaLink, MediaType, RedirectMode } from '../types/mediaLink';
+import {
+  AttachmentType,
+  LINK_CONSTRAINTS,
+  MediaAttachment,
+  MediaLink,
+  MediaType,
+  RedirectMode,
+} from '../types/mediaLink';
 import { SocialPreviewSimulator } from './SocialPreviewSimulator';
 
 interface LinkStudioProps {
@@ -78,6 +88,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
   const [customThumbnailUrl, setCustomThumbnailUrl] = useState('');
   const [targetUrl, setTargetUrl] = useState('');
   const [redirectMode, setRedirectMode] = useState<RedirectMode>('instant');
+  const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -93,10 +104,15 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       setDescription(editingLink.description);
       setTargetUrl(editingLink.targetUrl || '');
       setRedirectMode(editingLink.redirectMode || 'page');
+      setAttachments(editingLink.attachments || []);
       setCustomThumbnailUrl(
-        editingLink.sourceType === 'gdrive' &&
-          editingLink.thumbnailUrl === `/api/media/thumb/${editingLink.gdriveFileId}.jpg`
-          ? ''
+        (editingLink.sourceType === 'gdrive' &&
+          editingLink.thumbnailUrl === `/api/media/thumb/${editingLink.gdriveFileId}.jpg`) ||
+          editingLink.sourceType === 'youtube'
+          ? editingLink.sourceType === 'youtube' &&
+            editingLink.thumbnailUrl.includes('i.ytimg.com/vi/')
+            ? ''
+            : editingLink.thumbnailUrl
           : editingLink.thumbnailUrl,
       );
       setErrorMsg(null);
@@ -149,7 +165,26 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     setCustomThumbnailUrl(absoluteThumb);
     setTargetUrl(preset.targetUrl);
     setRedirectMode(preset.redirectMode);
+    setAttachments([]);
     setErrorMsg(null);
+  };
+
+  const handleAddAttachment = () => {
+    if (attachments.length >= LINK_CONSTRAINTS.MAX_ATTACHMENTS) return;
+    setAttachments((prev) => [...prev, { type: 'image', url: '', label: '' }]);
+  };
+
+  const handleUpdateAttachment = (
+    index: number,
+    patch: Partial<MediaAttachment>,
+  ) => {
+    setAttachments((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)),
+    );
+  };
+
+  const handleRemoveAttachment = (index: number) => {
+    setAttachments((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const handleOpenPreviewWatch = () => {
@@ -157,6 +192,14 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       setErrorMsg(parsed.errorMessage || 'أدخل رابطاً صالحاً للمعاينة.');
       return;
     }
+    const cleanAttachments = attachments
+      .filter((a) => a.url.trim().length > 0)
+      .map((a) => ({
+        type: a.type,
+        url: a.url.trim(),
+        label: a.label.trim(),
+      }));
+
     onPreviewWatch({
       id: previewShareId,
       ownerId: user?.uid || 'preview',
@@ -170,6 +213,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       thumbnailUrl: parsed.thumbnailUrl,
       targetUrl: parsed.targetUrl,
       redirectMode: mediaType === 'link' ? redirectMode : 'page',
+      attachments: cleanAttachments,
     });
   };
 
@@ -202,6 +246,9 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
 
     setSubmitting(true);
     try {
+      const activeAttachments =
+        mediaType === 'link' && redirectMode === 'instant' ? [] : attachments;
+
       const draftPayload = {
         title,
         description,
@@ -210,6 +257,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
         customThumbnailUrl: mediaType === 'link' ? '' : customThumbnailUrl,
         targetUrl: mediaType === 'link' ? targetUrl : '',
         redirectMode: mediaType === 'link' ? redirectMode : ('page' as RedirectMode),
+        attachments: activeAttachments,
       };
 
       if (editingLink) {
@@ -260,11 +308,14 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     setCustomThumbnailUrl('');
     setTargetUrl('');
     setRedirectMode('instant');
+    setAttachments([]);
     setMediaType('video');
     setErrorMsg(null);
     setLastSavedLink(null);
     onCancelEdit();
   };
+
+  const showAttachmentsSection = !(mediaType === 'link' && redirectMode === 'instant');
 
   return (
     <section id="studio" className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -276,7 +327,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
               {editingLink ? 'تعديل رابط الموضوع' : 'إنشاء رابط مشاركة ذكي'}
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              الصق رابط Google Drive أو رابط فيديو/صورة مباشر أو أنشئ بطاقة توجيه لرابط خارجي
+              يدعم يوتيوب، Google Drive، الروابط المباشرة، وبطاقات الروابط الخارجية
             </p>
           </div>
           {editingLink && (
@@ -347,7 +398,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
             <label htmlFor="media-url" className="block text-sm font-medium text-slate-800">
               {mediaType === 'link'
                 ? 'رابط الصورة الظاهرة في المحادثة (Google Drive أو رابط صورة مباشر)'
-                : 'رابط الفيديو أو الصورة (يدعم Google Drive والروابط المباشرة)'}
+                : 'رابط الفيديو أو الصورة (يدعم يوتيوب، Google Drive، والروابط المباشرة)'}
             </label>
             <div className="relative">
               <input
@@ -359,13 +410,19 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                 placeholder={
                   mediaType === 'link'
                     ? 'https://drive.google.com/file/d/.../view  أو  https://example.com/cover.jpg'
-                    : 'https://drive.google.com/file/d/.../view  أو  https://example.com/video.mp4'
+                    : 'https://youtube.com/watch?v=...  أو  https://drive.google.com/...'
                 }
                 className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 font-mono text-slate-800 placeholder:text-slate-400"
               />
               <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
+            {originalUrl.trim() && parsed.sourceType === 'youtube' && parsed.youtubeVideoId && (
+              <p className="text-xs text-teal-800 leading-relaxed">
+                تم التعرف على فيديو يوتيوب · المعرف:{' '}
+                <span className="font-mono">{parsed.youtubeVideoId}</span> · تم جلب صورة الغلاف تلقائياً وتشغيله عبر مشغل يوتيوب.
+              </p>
+            )}
             {originalUrl.trim() && parsed.sourceType === 'gdrive' && parsed.gdriveFileId && (
               <p className="text-xs text-teal-800 leading-relaxed">
                 تم التعرف على رابط Google Drive · المعرف:{' '}
@@ -431,7 +488,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                 <p className="text-[11px] text-slate-500 leading-relaxed">
                   {redirectMode === 'instant'
                     ? 'عند النقر في المحادثة، يُحوّل الزائر فوراً إلى الرابط الخارجي مع بقاء صورتك ظاهرة في الدردشة.'
-                    : 'عند النقر، تفتح صفحة أنيقة تعرض الصورة والعنوان والوصف مع زر واضح للانتقال إلى الرابط الخارجي.'}
+                    : 'عند النقر، تفتح صفحة أنيقة تعرض الصورة والعنوان والوصف والمرفقات مع زر واضح للانتقال إلى الرابط الخارجي.'}
                 </p>
               </div>
             </div>
@@ -474,12 +531,12 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
               maxLength={LINK_CONSTRAINTS.DESCRIPTION_MAX}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="وصف مختصر يظهر أسفل العنوان في بطاقة واتساب وتلغرام ولاين..."
+              placeholder="وصف مختصر يظهر أسفل العنوان في بطاقة المعاينة..."
               className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 text-slate-900 placeholder:text-slate-400 resize-y"
             />
           </div>
 
-          {/* Optional Custom Thumbnail (for video/image/gif) */}
+          {/* Optional Custom Thumbnail */}
           {mediaType !== 'link' && (
             <div className="space-y-2">
               <label htmlFor="custom-thumb" className="block text-sm font-medium text-slate-800">
@@ -491,9 +548,106 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                 dir="ltr"
                 value={customThumbnailUrl}
                 onChange={(e) => setCustomThumbnailUrl(e.target.value)}
-                placeholder="اتركه فارغاً لاستخراج صورة الغلاف تلقائياً من Google Drive"
+                placeholder="اتركه فارغاً لاستخراج صورة الغلاف تلقائياً من Google Drive أو يوتيوب"
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 font-mono text-slate-800 placeholder:text-slate-400"
               />
+            </div>
+          )}
+
+          {/* Extra Media Attachments (Images, Videos, Audio) */}
+          {showAttachmentsSection && (
+            <div className="border-t border-slate-200 pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-medium text-slate-800">
+                    مرفقات إضافية داخل الصفحة (اختياري)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    أضف صوراً إضافية أو مقاطع فيديو أو ملفات صوتية تظهر أسفل الموضوع ({attachments.length}/{LINK_CONSTRAINTS.MAX_ATTACHMENTS})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={attachments.length >= LINK_CONSTRAINTS.MAX_ATTACHMENTS}
+                  onClick={handleAddAttachment}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة مرفق</span>
+                </button>
+              </div>
+
+              {attachments.length > 0 && (
+                <div className="space-y-3">
+                  {attachments.map((att, index) => (
+                    <div
+                      key={index}
+                      className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-md">
+                          {(
+                            [
+                              { value: 'image', label: 'صورة', icon: ImageIcon },
+                              { value: 'video', label: 'فيديو', icon: Film },
+                              { value: 'audio', label: 'صوت', icon: Music },
+                            ] as const
+                          ).map(({ value, label, icon: Icon }) => (
+                            <button
+                              key={value}
+                              type="button"
+                              onClick={() =>
+                                handleUpdateAttachment(index, { type: value as AttachmentType })
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer ${
+                                att.type === value
+                                  ? 'bg-white text-slate-900 shadow-sm'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              <Icon className="w-3 h-3" />
+                              <span>{label}</span>
+                            </button>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAttachment(index)}
+                          title="إزالة المرفق"
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={att.url}
+                        onChange={(e) => handleUpdateAttachment(index, { url: e.target.value })}
+                        placeholder={
+                          att.type === 'audio'
+                            ? 'https://example.com/audio.mp3 أو رابط صوت من Drive'
+                            : att.type === 'video'
+                              ? 'رابط يوتيوب أو Drive أو MP4'
+                              : 'رابط صورة مباشرة أو من Google Drive'
+                        }
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 font-mono text-slate-800"
+                      />
+
+                      <input
+                        type="text"
+                        maxLength={LINK_CONSTRAINTS.ATTACHMENT_LABEL_MAX}
+                        value={att.label}
+                        onChange={(e) => handleUpdateAttachment(index, { label: e.target.value })}
+                        placeholder="وصف مختصر للمرفق (اختياري)"
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 text-slate-800"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -572,7 +726,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
 
               <div className="flex items-center justify-between gap-2 px-1">
                 <span className="text-[11px] text-slate-500">
-                  للواتساب وتلغرام يمكنك نسخ الرابط بدون لاحقة لاين:
+                  للواتساب وتلغرام وفيسبوك وإكس يمكنك نسخ الرابط العادي:
                 </span>
                 <button
                   type="button"

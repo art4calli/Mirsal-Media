@@ -87,6 +87,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             absoluteThumb = `${origin}${rawThumb}`;
           } else if (!rawThumb && sourceType === 'gdrive' && gdriveFileId && origin) {
             absoluteThumb = `${origin}/api/media/thumb/${encodeURIComponent(gdriveFileId)}.jpg`;
+          } else if (!rawThumb && sourceType === 'youtube' && resolvedMediaUrl) {
+            const ytMatch = resolvedMediaUrl.match(/\/embed\/([a-zA-Z0-9_-]{11})/);
+            if (ytMatch?.[1]) {
+              absoluteThumb = `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+            }
           }
 
           const pageUrl = origin ? `${origin}/v/${encodeURIComponent(linkId)}` : `/v/${linkId}`;
@@ -119,8 +124,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             metaLines.push(`<meta property="og:video:url" content="${safeVideo}" />`);
             metaLines.push(`<meta property="og:video:secure_url" content="${safeVideo}" />`);
             metaLines.push(`<meta property="og:video:type" content="video/mp4" />`);
+            metaLines.push(`<meta property="og:video:width" content="1280" />`);
+            metaLines.push(`<meta property="og:video:height" content="720" />`);
             metaLines.push(`<meta name="twitter:card" content="player" />`);
             metaLines.push(`<meta name="twitter:player:stream" content="${safeVideo}" />`);
+          } else if (mediaType === 'video' && sourceType === 'youtube' && resolvedMediaUrl) {
+            const ytEmbed = escapeHtmlAttr(resolvedMediaUrl);
+            metaLines.push(`<meta property="og:video:url" content="${ytEmbed}" />`);
+            metaLines.push(`<meta property="og:video:secure_url" content="${ytEmbed}" />`);
+            metaLines.push(`<meta property="og:video:type" content="text/html" />`);
+            metaLines.push(`<meta property="og:video:width" content="1280" />`);
+            metaLines.push(`<meta property="og:video:height" content="720" />`);
+            metaLines.push(`<meta name="twitter:card" content="summary_large_image" />`);
+          } else if (mediaType === 'video' && sourceType === 'gdrive' && gdriveFileId) {
+            const previewEmbed = escapeHtmlAttr(
+              `https://drive.google.com/file/d/${gdriveFileId}/preview`,
+            );
+            metaLines.push(`<meta property="og:video:url" content="${previewEmbed}" />`);
+            metaLines.push(`<meta property="og:video:type" content="text/html" />`);
+            metaLines.push(`<meta property="og:video:width" content="1280" />`);
+            metaLines.push(`<meta property="og:video:height" content="720" />`);
+            metaLines.push(`<meta name="twitter:card" content="summary_large_image" />`);
           } else {
             metaLines.push(`<meta name="twitter:card" content="summary_large_image" />`);
           }

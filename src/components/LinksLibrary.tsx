@@ -193,10 +193,16 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
                       ? 'رابط خارجي (فتح فوري)'
                       : 'رابط خارجي (صفحة)'
                     : 'صورة';
-            const sourceText = item.sourceType === 'gdrive' ? 'Google Drive' : 'رابط مباشر';
+            const sourceText =
+              item.sourceType === 'gdrive'
+                ? 'Google Drive'
+                : item.sourceType === 'youtube'
+                  ? 'YouTube'
+                  : 'رابط مباشر';
             const dateText = item.createdAt
               ? new Date(item.createdAt).toLocaleDateString('ar-SA')
               : '';
+            const extraCount = item.attachments?.length ?? 0;
 
             return (
               <article
@@ -237,10 +243,16 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
                   </button>
 
                   <div className="p-4 space-y-2">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                       <span>{typeText}</span>
                       <span aria-hidden="true">·</span>
                       <span>{sourceText}</span>
+                      {extraCount > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{extraCount} مرفقات</span>
+                        </>
+                      )}
                       {dateText && (
                         <>
                           <span aria-hidden="true">·</span>

@@ -21,7 +21,7 @@ interface FirestoreLinkDoc {
   title: string;
   description: string;
   mediaType: 'video' | 'image' | 'gif' | 'link';
-  sourceType: 'gdrive' | 'direct';
+  sourceType: 'gdrive' | 'youtube' | 'direct';
   gdriveFileId: string;
   resolvedMediaUrl: string;
   thumbnailUrl: string;
@@ -95,7 +95,12 @@ async function fetchPublicLinkDoc(
         mediaTypeRaw === 'image' || mediaTypeRaw === 'gif' || mediaTypeRaw === 'link'
           ? mediaTypeRaw
           : 'video',
-      sourceType: sourceTypeRaw === 'gdrive' ? 'gdrive' : 'direct',
+      sourceType:
+        sourceTypeRaw === 'youtube'
+          ? 'youtube'
+          : sourceTypeRaw === 'gdrive'
+            ? 'gdrive'
+            : 'direct',
       gdriveFileId: getStringField(fields, 'gdriveFileId'),
       resolvedMediaUrl: getStringField(fields, 'resolvedMediaUrl'),
       thumbnailUrl: getStringField(fields, 'thumbnailUrl'),
@@ -140,6 +145,11 @@ function injectOpenGraphTags(
       : linkDoc.thumbnailUrl;
   } else if (linkDoc.sourceType === 'gdrive' && linkDoc.gdriveFileId) {
     absoluteThumb = `${origin}/api/media/thumb/${encodeURIComponent(linkDoc.gdriveFileId)}.jpg`;
+  } else if (linkDoc.sourceType === 'youtube' && linkDoc.resolvedMediaUrl) {
+    const ytMatch = linkDoc.resolvedMediaUrl.match(/\/embed\/([a-zA-Z0-9_-]{11})/);
+    if (ytMatch?.[1]) {
+      absoluteThumb = `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+    }
   }
 
   const isDirectMp4 =
@@ -175,6 +185,14 @@ function injectOpenGraphTags(
     metaLines.push(`<meta property="og:video:height" content="720" />`);
     metaLines.push(`<meta name="twitter:card" content="player" />`);
     metaLines.push(`<meta name="twitter:player:stream" content="${safeVideo}" />`);
+  } else if (linkDoc.mediaType === 'video' && linkDoc.sourceType === 'youtube' && linkDoc.resolvedMediaUrl) {
+    const ytEmbed = escapeHtmlAttr(linkDoc.resolvedMediaUrl);
+    metaLines.push(`<meta property="og:video:url" content="${ytEmbed}" />`);
+    metaLines.push(`<meta property="og:video:secure_url" content="${ytEmbed}" />`);
+    metaLines.push(`<meta property="og:video:type" content="text/html" />`);
+    metaLines.push(`<meta property="og:video:width" content="1280" />`);
+    metaLines.push(`<meta property="og:video:height" content="720" />`);
+    metaLines.push(`<meta name="twitter:card" content="summary_large_image" />`);
   } else if (linkDoc.mediaType === 'video' && linkDoc.sourceType === 'gdrive' && linkDoc.gdriveFileId) {
     const previewEmbed = escapeHtmlAttr(
       `https://drive.google.com/file/d/${linkDoc.gdriveFileId}/preview`,
