@@ -1,3 +1,4 @@
+import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { Request, Response } from 'express';
@@ -27,6 +28,11 @@ interface FirestoreLinkDoc {
   thumbnailUrl: string;
   targetUrl: string;
   redirectMode: 'instant' | 'page';
+  isHidden: boolean;
+}
+
+interface FirestoreFieldMap {
+  [key: string]: { stringValue?: string; booleanValue?: boolean } | undefined;
 }
 
 function loadFirebaseConfig(): FirebaseConfig | null {
@@ -53,62 +59,80 @@ function escapeHtmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function getStringField(
-  fields: Record<string, { stringValue?: string }> | undefined,
-  key: string,
-): string {
+function getStringField(fields: FirestoreFieldMap | undefined, key: string): string {
   return fields?.[key]?.stringValue ?? '';
 }
 
-async function fetchPublicLinkDoc(
+function getBooleanField(fields: FirestoreFieldMap | undefined, key: string): boolean {
+  return Boolean(fields?.[key]?.booleanValue);
+}
+
+async function fetchPublicLinkAndBrand(
   cfg: FirebaseConfig,
   linkId: string,
-): Promise<FirestoreLinkDoc | null> {
-  if (!/^[a-zA-Z0-9_-]{4,64}$/.test(linkId)) return null;
+): Promise<{ linkDoc: FirestoreLinkDoc | null; brandTitle: string }> {
+  if (!/^[a-zA-Z0-9_-]{4,64}$/.test(linkId)) {
+    return { linkDoc: null, brandTitle: 'مِرسال' };
+  }
 
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+  const baseDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     cfg.projectId,
-  )}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents/links/${encodeURIComponent(
-    linkId,
-  )}?key=${encodeURIComponent(cfg.apiKey)}`;
+  )}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const resp = await fetch(url, { signal: controller.signal });
-    if (!resp.ok) return null;
-    const json = (await resp.json()) as {
-      fields?: Record<string, { stringValue?: string }>;
-    };
+    const [linkResp, siteResp] = await Promise.all([
+      fetch(`${baseDocUrl}/links/${encodeURIComponent(linkId)}?key=${encodeURIComponent(cfg.apiKey)}`, {
+        signal: controller.signal,
+      }),
+      fetch(`${baseDocUrl}/settings/site?key=${encodeURIComponent(cfg.apiKey)}`, {
+        signal: controller.signal,
+      }),
+    ]);
+
+    let brandTitle = 'مِرسال';
+    if (siteResp.ok) {
+      const siteJson = (await siteResp.json()) as { fields?: FirestoreFieldMap };
+      const customBrand = getStringField(siteJson.fields, 'brandTitle').trim();
+      if (customBrand) brandTitle = customBrand;
+    }
+
+    if (!linkResp.ok) return { linkDoc: null, brandTitle };
+    const json = (await linkResp.json()) as { fields?: FirestoreFieldMap };
     const fields = json.fields;
-    if (!fields) return null;
+    if (!fields) return { linkDoc: null, brandTitle };
 
     const mediaTypeRaw = getStringField(fields, 'mediaType');
     const sourceTypeRaw = getStringField(fields, 'sourceType');
     const redirectModeRaw = getStringField(fields, 'redirectMode');
 
     return {
-      id: getStringField(fields, 'id') || linkId,
-      title: getStringField(fields, 'title'),
-      description: getStringField(fields, 'description'),
-      mediaType:
-        mediaTypeRaw === 'image' || mediaTypeRaw === 'gif' || mediaTypeRaw === 'link'
-          ? mediaTypeRaw
-          : 'video',
-      sourceType:
-        sourceTypeRaw === 'youtube'
-          ? 'youtube'
-          : sourceTypeRaw === 'gdrive'
-            ? 'gdrive'
-            : 'direct',
-      gdriveFileId: getStringField(fields, 'gdriveFileId'),
-      resolvedMediaUrl: getStringField(fields, 'resolvedMediaUrl'),
-      thumbnailUrl: getStringField(fields, 'thumbnailUrl'),
-      targetUrl: getStringField(fields, 'targetUrl'),
-      redirectMode: redirectModeRaw === 'instant' ? 'instant' : 'page',
+      brandTitle,
+      linkDoc: {
+        id: getStringField(fields, 'id') || linkId,
+        title: getStringField(fields, 'title'),
+        description: getStringField(fields, 'description'),
+        mediaType:
+          mediaTypeRaw === 'image' || mediaTypeRaw === 'gif' || mediaTypeRaw === 'link'
+            ? mediaTypeRaw
+            : 'video',
+        sourceType:
+          sourceTypeRaw === 'youtube'
+            ? 'youtube'
+            : sourceTypeRaw === 'gdrive'
+              ? 'gdrive'
+              : 'direct',
+        gdriveFileId: getStringField(fields, 'gdriveFileId'),
+        resolvedMediaUrl: getStringField(fields, 'resolvedMediaUrl'),
+        thumbnailUrl: getStringField(fields, 'thumbnailUrl'),
+        targetUrl: getStringField(fields, 'targetUrl'),
+        redirectMode: redirectModeRaw === 'instant' ? 'instant' : 'page',
+        isHidden: getBooleanField(fields, 'isHidden'),
+      },
     };
   } catch {
-    return null;
+    return { linkDoc: null, brandTitle: 'مِرسال' };
   } finally {
     clearTimeout(timer);
   }
@@ -130,41 +154,50 @@ function getRequestOrigin(req: Request): string {
 function injectOpenGraphTags(
   html: string,
   linkDoc: FirestoreLinkDoc,
+  brandTitle: string,
   origin: string,
 ): string {
   const pageUrl = `${origin}/v/${encodeURIComponent(linkDoc.id)}`;
-  const safeTitle = escapeHtmlAttr(linkDoc.title || 'مِرسال');
+  const safeBrand = escapeHtmlAttr(brandTitle || 'مِرسال');
+  const safeTitle = escapeHtmlAttr(
+    linkDoc.isHidden ? brandTitle : linkDoc.title || brandTitle,
+  );
   const safeDesc = escapeHtmlAttr(
-    linkDoc.description || 'شاهد المحتوى عبر مِرسال — استوديو مشاركة الفيديو والصور.',
+    linkDoc.isHidden
+      ? 'هذا المحتوى غير متاح حالياً.'
+      : linkDoc.description || `شاهد المحتوى عبر ${brandTitle}.`,
   );
 
   let absoluteThumb = '';
-  if (linkDoc.thumbnailUrl) {
-    absoluteThumb = linkDoc.thumbnailUrl.startsWith('/')
-      ? `${origin}${linkDoc.thumbnailUrl}`
-      : linkDoc.thumbnailUrl;
-  } else if (linkDoc.sourceType === 'gdrive' && linkDoc.gdriveFileId) {
-    absoluteThumb = `${origin}/api/media/thumb/${encodeURIComponent(linkDoc.gdriveFileId)}.jpg`;
-  } else if (linkDoc.sourceType === 'youtube' && linkDoc.resolvedMediaUrl) {
-    const ytMatch = linkDoc.resolvedMediaUrl.match(/\/embed\/([a-zA-Z0-9_-]{11})/);
-    if (ytMatch?.[1]) {
-      absoluteThumb = `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+  if (!linkDoc.isHidden) {
+    if (linkDoc.thumbnailUrl) {
+      absoluteThumb = linkDoc.thumbnailUrl.startsWith('/')
+        ? `${origin}${linkDoc.thumbnailUrl}`
+        : linkDoc.thumbnailUrl;
+    } else if (linkDoc.sourceType === 'gdrive' && linkDoc.gdriveFileId) {
+      absoluteThumb = `${origin}/api/media/thumb/${encodeURIComponent(linkDoc.gdriveFileId)}.jpg`;
+    } else if (linkDoc.sourceType === 'youtube' && linkDoc.resolvedMediaUrl) {
+      const ytMatch = linkDoc.resolvedMediaUrl.match(/\/embed\/([a-zA-Z0-9_-]{11})/);
+      if (ytMatch?.[1]) {
+        absoluteThumb = `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+      }
     }
   }
 
   const isDirectMp4 =
+    !linkDoc.isHidden &&
     linkDoc.mediaType === 'video' &&
     linkDoc.sourceType === 'direct' &&
     /\.mp4(\?|$)/i.test(linkDoc.resolvedMediaUrl);
 
   const metaLines = [
-    `<title>${safeTitle} — مِرسال</title>`,
+    `<title>${safeTitle} — ${safeBrand}</title>`,
     `<meta name="description" content="${safeDesc}" />`,
-    `<meta property="og:site_name" content="مِرسال · Mirsal" />`,
+    `<meta property="og:site_name" content="${safeBrand}" />`,
     `<meta property="og:title" content="${safeTitle}" />`,
     `<meta property="og:description" content="${safeDesc}" />`,
     `<meta property="og:url" content="${escapeHtmlAttr(pageUrl)}" />`,
-    `<meta property="og:type" content="${linkDoc.mediaType === 'video' ? 'video.other' : 'website'}" />`,
+    `<meta property="og:type" content="${!linkDoc.isHidden && linkDoc.mediaType === 'video' ? 'video.other' : 'website'}" />`,
   ];
 
   if (absoluteThumb) {
@@ -185,7 +218,7 @@ function injectOpenGraphTags(
     metaLines.push(`<meta property="og:video:height" content="720" />`);
     metaLines.push(`<meta name="twitter:card" content="player" />`);
     metaLines.push(`<meta name="twitter:player:stream" content="${safeVideo}" />`);
-  } else if (linkDoc.mediaType === 'video' && linkDoc.sourceType === 'youtube' && linkDoc.resolvedMediaUrl) {
+  } else if (!linkDoc.isHidden && linkDoc.mediaType === 'video' && linkDoc.sourceType === 'youtube' && linkDoc.resolvedMediaUrl) {
     const ytEmbed = escapeHtmlAttr(linkDoc.resolvedMediaUrl);
     metaLines.push(`<meta property="og:video:url" content="${ytEmbed}" />`);
     metaLines.push(`<meta property="og:video:secure_url" content="${ytEmbed}" />`);
@@ -193,7 +226,7 @@ function injectOpenGraphTags(
     metaLines.push(`<meta property="og:video:width" content="1280" />`);
     metaLines.push(`<meta property="og:video:height" content="720" />`);
     metaLines.push(`<meta name="twitter:card" content="summary_large_image" />`);
-  } else if (linkDoc.mediaType === 'video' && linkDoc.sourceType === 'gdrive' && linkDoc.gdriveFileId) {
+  } else if (!linkDoc.isHidden && linkDoc.mediaType === 'video' && linkDoc.sourceType === 'gdrive' && linkDoc.gdriveFileId) {
     const previewEmbed = escapeHtmlAttr(
       `https://drive.google.com/file/d/${linkDoc.gdriveFileId}/preview`,
     );
@@ -206,7 +239,6 @@ function injectOpenGraphTags(
     metaLines.push(`<meta name="twitter:card" content="summary_large_image" />`);
   }
 
-  // Strip default title/description/og/twitter meta tags before injecting link-specific ones
   const cleanedHtml = html
     .replace(/<title>[\s\S]*?<\/title>/i, '')
     .replace(/<meta\s+name="description"[^>]*>/gi, '')
@@ -214,6 +246,7 @@ function injectOpenGraphTags(
     .replace(/<meta\s+name="twitter:[^"]+"[^>]*>/gi, '');
 
   const instantRedirectScript =
+    !linkDoc.isHidden &&
     linkDoc.mediaType === 'link' &&
     linkDoc.redirectMode === 'instant' &&
     /^https?:\/\//i.test(linkDoc.targetUrl)
@@ -262,11 +295,89 @@ async function fetchDriveThumbnail(fileId: string): Promise<{ buffer: Buffer; co
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
+  app.use(express.json({ limit: '256kb' }));
 
   const firebaseCfg = loadFirebaseConfig();
   const isProd = process.env.NODE_ENV === 'production';
 
-  // Proxy Google Drive thumbnails so WhatsApp / Telegram / LINE crawlers receive direct image bytes
+  app.post('/api/translate', async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'مفتاح GEMINI_API_KEY غير متوفر على الخادم. يمكنك تعديل الترجمات يدوياً أو تفعيل المفتاح من إعدادات البيئة.',
+      });
+      return;
+    }
+
+    try {
+      const body = req.body as { items?: Array<{ key?: unknown; ar?: unknown }> };
+      const rawItems = Array.isArray(body?.items) ? body.items : [];
+      const items = rawItems
+        .filter((x) => x && typeof x.key === 'string' && typeof x.ar === 'string' && x.ar.trim())
+        .slice(0, 60)
+        .map((x) => ({
+          key: String(x.key).trim().slice(0, 80),
+          ar: String(x.ar).trim().slice(0, 300),
+        }));
+
+      if (items.length === 0) {
+        res.status(400).json({ error: 'لا توجد نصوص صالحة للترجمة.' });
+        return;
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Translate the following Arabic UI and promotional landing page strings into natural, concise English (en) and natural polite Thai (th). Preserve placeholders like {n} if any. Return JSON matching the schema.\n\nItems:\n${JSON.stringify(items)}`,
+        config: {
+          systemInstruction:
+            'You are a professional Arabic-to-English and Arabic-to-Thai UI and marketing translator. Keep translations concise, accurate, and natural for buttons, headers, and promotional landing pages.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              translations: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    key: { type: Type.STRING },
+                    en: { type: Type.STRING },
+                    th: { type: Type.STRING },
+                  },
+                  required: ['key', 'en', 'th'],
+                },
+              },
+            },
+            required: ['translations'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+        translations?: Array<{ key: string; en: string; th: string }>;
+      };
+
+      res.json({
+        translations: Array.isArray(parsed.translations) ? parsed.translations : [],
+      });
+    } catch (err) {
+      console.error('Server /api/translate error:', err);
+      res.status(500).json({
+        error: 'تعذر إتمام الترجمة التلقائية حالياً. يرجى المحاولة مجدداً أو التعديل يدوياً.',
+      });
+    }
+  });
+
   app.get('/api/media/thumb/:fileId', async (req: Request, res: Response) => {
     const rawId = String(req.params.fileId || '').replace(/\.(jpg|jpeg|png|webp|gif)$/i, '');
     if (!/^[a-zA-Z0-9_-]{10,128}$/.test(rawId)) {
@@ -303,7 +414,6 @@ async function startServer() {
     app.use(express.static(distDir, { index: false }));
   }
 
-  // Dynamic Open Graph injection for /v/:id watch pages
   app.get('/v/:id', async (req: Request, res: Response) => {
     const linkId = String(req.params.id || '');
     const origin = getRequestOrigin(req);
@@ -318,9 +428,9 @@ async function startServer() {
       }
 
       if (firebaseCfg) {
-        const linkDoc = await fetchPublicLinkDoc(firebaseCfg, linkId);
+        const { linkDoc, brandTitle } = await fetchPublicLinkAndBrand(firebaseCfg, linkId);
         if (linkDoc) {
-          htmlTemplate = injectOpenGraphTags(htmlTemplate, linkDoc, origin);
+          htmlTemplate = injectOpenGraphTags(htmlTemplate, linkDoc, brandTitle, origin);
         }
       }
 
@@ -331,7 +441,6 @@ async function startServer() {
     }
   });
 
-  // Fallback SPA route
   app.get('*', async (req: Request, res: Response) => {
     try {
       if (!isProd && viteServer) {

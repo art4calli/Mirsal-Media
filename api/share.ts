@@ -20,11 +20,16 @@ function escapeHtmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function getStringField(
-  fields: Record<string, { stringValue?: string }> | undefined,
-  key: string,
-): string {
+interface FirestoreFields {
+  [key: string]: { stringValue?: string; booleanValue?: boolean } | undefined;
+}
+
+function getStringField(fields: FirestoreFields | undefined, key: string): string {
   return fields?.[key]?.stringValue ?? '';
+}
+
+function getBooleanField(fields: FirestoreFields | undefined, key: string): boolean {
+  return Boolean(fields?.[key]?.booleanValue);
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -57,22 +62,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         apiKey: string;
         firestoreDatabaseId: string;
       };
-      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      const baseDocPath = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
         cfg.projectId,
-      )}/databases/${encodeURIComponent(
-        cfg.firestoreDatabaseId || '(default)',
-      )}/documents/links/${encodeURIComponent(linkId)}?key=${encodeURIComponent(cfg.apiKey)}`;
+      )}/databases/${encodeURIComponent(cfg.firestoreDatabaseId || '(default)')}/documents`;
 
-      const docResp = await fetch(url);
+      const [docResp, siteResp] = await Promise.all([
+        fetch(`${baseDocPath}/links/${encodeURIComponent(linkId)}?key=${encodeURIComponent(cfg.apiKey)}`),
+        fetch(`${baseDocPath}/settings/site?key=${encodeURIComponent(cfg.apiKey)}`),
+      ]);
+
+      let brandTitle = 'مِرسال';
+      if (siteResp.ok) {
+        const siteJson = (await siteResp.json()) as { fields?: FirestoreFields };
+        const customBrand = getStringField(siteJson.fields, 'brandTitle').trim();
+        if (customBrand) brandTitle = customBrand;
+      }
+
       if (docResp.ok) {
-        const json = (await docResp.json()) as {
-          fields?: Record<string, { stringValue?: string }>;
-        };
+        const json = (await docResp.json()) as { fields?: FirestoreFields };
         const fields = json.fields;
         if (fields) {
-          const title = escapeHtmlAttr(getStringField(fields, 'title') || 'مِرسال');
+          const isHidden = getBooleanField(fields, 'isHidden');
+          const safeBrand = escapeHtmlAttr(brandTitle);
+          const title = escapeHtmlAttr(
+            isHidden ? brandTitle : getStringField(fields, 'title') || brandTitle,
+          );
           const desc = escapeHtmlAttr(
-            getStringField(fields, 'description') || 'شاهد المحتوى عبر مِرسال.',
+            isHidden
+              ? 'هذا المحتوى غير متاح حالياً.'
+              : getStringField(fields, 'description') || `شاهد المحتوى عبر ${brandTitle}.`,
           );
           const mediaType = getStringField(fields, 'mediaType') || 'video';
           const sourceType = getStringField(fields, 'sourceType') || 'direct';
@@ -80,7 +98,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           const resolvedMediaUrl = getStringField(fields, 'resolvedMediaUrl');
           const rawThumb = getStringField(fields, 'thumbnailUrl');
           const targetUrl = getStringField(fields, 'targetUrl');
-          const redirectMode = getStringField(fields, 'redirectMode') === 'instant' ? 'instant' : 'page';
+          const redirectMode =
+            getStringField(fields, 'redirectMode') === 'instant' ? 'instant' : 'page';
 
           let absoluteThumb = rawThumb;
           if (rawThumb.startsWith('/') && origin) {
@@ -96,21 +115,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
           const pageUrl = origin ? `${origin}/v/${encodeURIComponent(linkId)}` : `/v/${linkId}`;
           const isDirectMp4 =
+            !isHidden &&
             mediaType === 'video' &&
             sourceType === 'direct' &&
             /\.mp4(\?|$)/i.test(resolvedMediaUrl);
 
           const metaLines = [
-            `<title>${title} — مِرسال</title>`,
+            `<title>${title} — ${safeBrand}</title>`,
             `<meta name="description" content="${desc}" />`,
-            `<meta property="og:site_name" content="مِرسال · Mirsal" />`,
+            `<meta property="og:site_name" content="${safeBrand}" />`,
             `<meta property="og:title" content="${title}" />`,
             `<meta property="og:description" content="${desc}" />`,
             `<meta property="og:url" content="${escapeHtmlAttr(pageUrl)}" />`,
-            `<meta property="og:type" content="${mediaType === 'video' ? 'video.other' : 'website'}" />`,
+            `<meta property="og:type" content="${!isHidden && mediaType === 'video' ? 'video.other' : 'website'}" />`,
           ];
 
-          if (absoluteThumb) {
+          if (!isHidden && absoluteThumb) {
             metaLines.push(`<meta property="og:image" content="${escapeHtmlAttr(absoluteThumb)}" />`);
             metaLines.push(`<meta property="og:image:secure_url" content="${escapeHtmlAttr(absoluteThumb)}" />`);
             metaLines.push(`<meta property="og:image:width" content="1200" />`);
@@ -128,7 +148,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             metaLines.push(`<meta property="og:video:height" content="720" />`);
             metaLines.push(`<meta name="twitter:card" content="player" />`);
             metaLines.push(`<meta name="twitter:player:stream" content="${safeVideo}" />`);
-          } else if (mediaType === 'video' && sourceType === 'youtube' && resolvedMediaUrl) {
+          } else if (!isHidden && mediaType === 'video' && sourceType === 'youtube' && resolvedMediaUrl) {
             const ytEmbed = escapeHtmlAttr(resolvedMediaUrl);
             metaLines.push(`<meta property="og:video:url" content="${ytEmbed}" />`);
             metaLines.push(`<meta property="og:video:secure_url" content="${ytEmbed}" />`);
@@ -136,7 +156,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             metaLines.push(`<meta property="og:video:width" content="1280" />`);
             metaLines.push(`<meta property="og:video:height" content="720" />`);
             metaLines.push(`<meta name="twitter:card" content="summary_large_image" />`);
-          } else if (mediaType === 'video' && sourceType === 'gdrive' && gdriveFileId) {
+          } else if (!isHidden && mediaType === 'video' && sourceType === 'gdrive' && gdriveFileId) {
             const previewEmbed = escapeHtmlAttr(
               `https://drive.google.com/file/d/${gdriveFileId}/preview`,
             );
@@ -150,7 +170,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           }
 
           const instantRedirectScript =
-            mediaType === 'link' && redirectMode === 'instant' && /^https?:\/\//i.test(targetUrl)
+            !isHidden &&
+            mediaType === 'link' &&
+            redirectMode === 'instant' &&
+            /^https?:\/\//i.test(targetUrl)
               ? `<script>if(!/bot|crawl|spider|whatsapp|telegram|line|facebook|twitter|discord|slack|preview/i.test(navigator.userAgent)){window.location.replace(${JSON.stringify(targetUrl).replace(/</g, '\\u003c')});}</script>`
               : '';
 

@@ -2,6 +2,9 @@ export type MediaType = 'video' | 'image' | 'gif' | 'link';
 export type SourceType = 'gdrive' | 'youtube' | 'direct';
 export type RedirectMode = 'instant' | 'page';
 export type AttachmentType = 'image' | 'video' | 'audio';
+export type CtaType = 'none' | 'page' | 'pdf';
+export type TrafficSource = 'line' | 'whatsapp' | 'telegram' | 'facebook' | 'x' | 'direct';
+export type SupportedLocale = 'ar' | 'en' | 'th';
 
 export const LINK_CONSTRAINTS = {
   ID_MIN: 4,
@@ -23,6 +26,17 @@ export interface MediaAttachment {
   label: string;
 }
 
+export type SourceStats = Record<TrafficSource, number>;
+
+export const EMPTY_SOURCE_STATS: SourceStats = {
+  line: 0,
+  whatsapp: 0,
+  telegram: 0,
+  facebook: 0,
+  x: 0,
+  direct: 0,
+};
+
 export interface MediaLink {
   id: string;
   ownerId: string;
@@ -37,6 +51,13 @@ export interface MediaLink {
   targetUrl: string;
   redirectMode: RedirectMode;
   attachments: MediaAttachment[];
+  isHidden: boolean;
+  expiresAt: number;
+  ctaUrl: string;
+  ctaType: CtaType;
+  viewsCount: number;
+  clicksCount: number;
+  sourceStats: SourceStats;
   createdAt?: number;
   updatedAt?: number;
 }
@@ -50,4 +71,47 @@ export interface MediaLinkDraft {
   targetUrl: string;
   redirectMode: RedirectMode;
   attachments: MediaAttachment[];
+  isHidden?: boolean;
+  expiresAt: number;
+  ctaUrl: string;
+  ctaType: CtaType;
+}
+
+export interface SocialChannels {
+  whatsapp: string;
+  line: string;
+  telegram: string;
+  instagram: string;
+  tiktok: string;
+  facebook: string;
+  phone: string;
+  website: string;
+}
+
+export type TranslationMap = Record<string, string>;
+
+export interface SiteTranslations {
+  ar: TranslationMap;
+  en: TranslationMap;
+  th: TranslationMap;
+}
+
+export interface SiteSettings {
+  brandTitle: string;
+  brandDescription: string;
+  logoUrl: string;
+  metaPixelId: string;
+  tiktokPixelId: string;
+  channels: SocialChannels;
+  translations: SiteTranslations;
+  updatedAt?: number;
+}
+
+export interface AccessControl {
+  ownerUid: string;
+  allowedEmails: string[];
+  operatorName: string;
+  operatorCodeHash: string;
+  requireSecondStep: boolean;
+  updatedAt?: number;
 }

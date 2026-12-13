@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   query,
   serverTimestamp,
@@ -14,14 +15,18 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError } from '../firebase';
 import { OperationType } from './firestoreErrors';
-import { isHttpUrl, parseMediaInput } from './mediaParser';
+import { isHttpUrl, isLocalOrHttpUrl, parseMediaInput } from './mediaParser';
 import {
   AttachmentType,
+  CtaType,
+  EMPTY_SOURCE_STATS,
   LINK_CONSTRAINTS,
   MediaAttachment,
   MediaLink,
   MediaLinkDraft,
+  SourceStats,
   SourceType,
+  TrafficSource,
 } from '../types/mediaLink';
 
 const COLLECTION = 'links';
@@ -45,8 +50,14 @@ export function generateShortId(length: number = 8): string {
 
 function toMillis(val: unknown): number {
   if (val instanceof Timestamp) return val.toMillis();
-  if (typeof val === 'number') return val;
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
   return Date.now();
+}
+
+function toNonNegInt(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Math.floor(num);
 }
 
 function sanitizeAttachments(raw: unknown): MediaAttachment[] {
@@ -67,10 +78,38 @@ function sanitizeAttachments(raw: unknown): MediaAttachment[] {
   return cleaned;
 }
 
+function sanitizeSourceStats(raw: unknown): SourceStats {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    line: toNonNegInt(obj.line),
+    whatsapp: toNonNegInt(obj.whatsapp),
+    telegram: toNonNegInt(obj.telegram),
+    facebook: toNonNegInt(obj.facebook),
+    x: toNonNegInt(obj.x),
+    direct: toNonNegInt(obj.direct),
+  };
+}
+
+export function resolveCtaType(url: string, explicit?: CtaType): CtaType {
+  const cleanUrl = url.trim();
+  if (!cleanUrl) return 'none';
+  if (explicit === 'pdf' || explicit === 'page') return explicit;
+  return /\.pdf(\?|$|#)/i.test(cleanUrl) ? 'pdf' : 'page';
+}
+
 function mapDocToMediaLink(id: string, data: Record<string, unknown>): MediaLink {
   const rawSource = String(data.sourceType ?? 'direct');
   const sourceType: SourceType =
     rawSource === 'gdrive' || rawSource === 'youtube' ? rawSource : 'direct';
+
+  const ctaUrl = String(data.ctaUrl ?? '').trim();
+  const rawCtaType = String(data.ctaType ?? 'none');
+  const ctaType: CtaType =
+    rawCtaType === 'pdf' || rawCtaType === 'page'
+      ? rawCtaType
+      : ctaUrl
+        ? resolveCtaType(ctaUrl)
+        : 'none';
 
   return {
     id: typeof data.id === 'string' ? data.id : id,
@@ -86,6 +125,13 @@ function mapDocToMediaLink(id: string, data: Record<string, unknown>): MediaLink
     targetUrl: String(data.targetUrl ?? ''),
     redirectMode: data.redirectMode === 'instant' ? 'instant' : 'page',
     attachments: sanitizeAttachments(data.attachments),
+    isHidden: Boolean(data.isHidden),
+    expiresAt: toNonNegInt(data.expiresAt),
+    ctaUrl,
+    ctaType,
+    viewsCount: toNonNegInt(data.viewsCount),
+    clicksCount: toNonNegInt(data.clicksCount),
+    sourceStats: sanitizeSourceStats(data.sourceStats),
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
   };
@@ -160,6 +206,17 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
   const redirectMode = parsed.mediaType === 'link' ? draft.redirectMode : 'page';
   const attachments = validateAttachmentsDraft(draft.attachments || []);
 
+  const ctaUrl = draft.ctaUrl.trim().slice(0, LINK_CONSTRAINTS.URL_MAX);
+  if (ctaUrl && !isLocalOrHttpUrl(ctaUrl)) {
+    throw new Error('الرابط الإضافي أو رابط ملف PDF يجب أن يبدأ بـ https:// أو http://');
+  }
+  const ctaType = resolveCtaType(
+    parsed.mediaType === 'link' ? targetUrl : ctaUrl,
+    draft.ctaType,
+  );
+  const expiresAt = toNonNegInt(draft.expiresAt);
+  const isHidden = Boolean(draft.isHidden);
+
   const path = `${COLLECTION}/${id}`;
   try {
     await setDoc(doc(db, COLLECTION, id), {
@@ -176,6 +233,13 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
       targetUrl,
       redirectMode,
       attachments,
+      isHidden,
+      expiresAt,
+      ctaUrl,
+      ctaType,
+      viewsCount: 0,
+      clicksCount: 0,
+      sourceStats: { ...EMPTY_SOURCE_STATS },
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -195,6 +259,13 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
       targetUrl,
       redirectMode,
       attachments,
+      isHidden,
+      expiresAt,
+      ctaUrl,
+      ctaType,
+      viewsCount: 0,
+      clicksCount: 0,
+      sourceStats: { ...EMPTY_SOURCE_STATS },
       createdAt: now,
       updatedAt: now,
     };
@@ -203,7 +274,10 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
   }
 }
 
-export async function updateMediaLink(linkId: string, draft: MediaLinkDraft): Promise<Partial<MediaLink>> {
+export async function updateMediaLink(
+  existingItem: MediaLink,
+  draft: MediaLinkDraft,
+): Promise<Partial<MediaLink>> {
   const parsed = parseMediaInput(
     draft.originalUrl,
     draft.mediaType,
@@ -228,9 +302,20 @@ export async function updateMediaLink(linkId: string, draft: MediaLinkDraft): Pr
   const redirectMode = parsed.mediaType === 'link' ? draft.redirectMode : 'page';
   const attachments = validateAttachmentsDraft(draft.attachments || []);
 
-  const path = `${COLLECTION}/${linkId}`;
+  const ctaUrl = draft.ctaUrl.trim().slice(0, LINK_CONSTRAINTS.URL_MAX);
+  if (ctaUrl && !isLocalOrHttpUrl(ctaUrl)) {
+    throw new Error('الرابط الإضافي أو رابط ملف PDF يجب أن يبدأ بـ https:// أو http://');
+  }
+  const ctaType = resolveCtaType(
+    parsed.mediaType === 'link' ? targetUrl : ctaUrl,
+    draft.ctaType,
+  );
+  const expiresAt = toNonNegInt(draft.expiresAt);
+  const isHidden = typeof draft.isHidden === 'boolean' ? draft.isHidden : existingItem.isHidden;
+
+  const path = `${COLLECTION}/${existingItem.id}`;
   try {
-    await updateDoc(doc(db, COLLECTION, linkId), {
+    await updateDoc(doc(db, COLLECTION, existingItem.id), {
       title,
       description,
       mediaType: parsed.mediaType,
@@ -242,6 +327,13 @@ export async function updateMediaLink(linkId: string, draft: MediaLinkDraft): Pr
       targetUrl,
       redirectMode,
       attachments,
+      isHidden,
+      expiresAt,
+      ctaUrl,
+      ctaType,
+      viewsCount: existingItem.viewsCount ?? 0,
+      clicksCount: existingItem.clicksCount ?? 0,
+      sourceStats: existingItem.sourceStats ?? { ...EMPTY_SOURCE_STATS },
       updatedAt: serverTimestamp(),
     });
 
@@ -257,8 +349,31 @@ export async function updateMediaLink(linkId: string, draft: MediaLinkDraft): Pr
       targetUrl,
       redirectMode,
       attachments,
+      isHidden,
+      expiresAt,
+      ctaUrl,
+      ctaType,
       updatedAt: Date.now(),
     };
+  } catch (error) {
+    throw handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleLinkVisibility(item: MediaLink, nextHidden: boolean): Promise<void> {
+  const path = `${COLLECTION}/${item.id}`;
+  try {
+    await updateDoc(doc(db, COLLECTION, item.id), {
+      attachments: item.attachments ?? [],
+      isHidden: nextHidden,
+      expiresAt: item.expiresAt ?? 0,
+      ctaUrl: item.ctaUrl ?? '',
+      ctaType: item.ctaType ?? 'none',
+      viewsCount: item.viewsCount ?? 0,
+      clicksCount: item.clicksCount ?? 0,
+      sourceStats: item.sourceStats ?? { ...EMPTY_SOURCE_STATS },
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
     throw handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -270,5 +385,63 @@ export async function deleteMediaLink(linkId: string): Promise<void> {
     await deleteDoc(doc(db, COLLECTION, linkId));
   } catch (error) {
     throw handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function detectTrafficSource(): TrafficSource {
+  if (typeof window === 'undefined') return 'direct';
+  const params = new URLSearchParams(window.location.search);
+  const via = (params.get('via') || '').toLowerCase();
+  if (via === 'line' || via === 'whatsapp' || via === 'telegram' || via === 'facebook' || via === 'x') {
+    return via;
+  }
+  if (params.get('openExternalBrowser') === '1') {
+    return 'line';
+  }
+  const ref = (document.referrer || '').toLowerCase();
+  if (ref.includes('line.me') || ref.includes('line-apps')) return 'line';
+  if (ref.includes('whatsapp.com') || ref.includes('wa.me')) return 'whatsapp';
+  if (ref.includes('t.me') || ref.includes('telegram')) return 'telegram';
+  if (ref.includes('facebook.com') || ref.includes('fb.com') || ref.includes('l.facebook')) return 'facebook';
+  if (ref.includes('t.co') || ref.includes('twitter.com') || ref.includes('x.com')) return 'x';
+  return 'direct';
+}
+
+export async function recordLinkView(linkId: string, source: TrafficSource): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const sessionKey = `mirsal_view_${linkId}`;
+  try {
+    if (window.sessionStorage.getItem(sessionKey)) return;
+    window.sessionStorage.setItem(sessionKey, '1');
+  } catch {
+    // Ignore storage errors
+  }
+
+  try {
+    await updateDoc(doc(db, COLLECTION, linkId), {
+      viewsCount: increment(1),
+      [`sourceStats.${source}`]: increment(1),
+    });
+  } catch {
+    // Legacy documents or quota caps fail silently without affecting visitor playback
+  }
+}
+
+export async function recordLinkClick(linkId: string): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const sessionKey = `mirsal_click_${linkId}`;
+  try {
+    if (window.sessionStorage.getItem(sessionKey)) return;
+    window.sessionStorage.setItem(sessionKey, '1');
+  } catch {
+    // Ignore storage errors
+  }
+
+  try {
+    await updateDoc(doc(db, COLLECTION, linkId), {
+      clicksCount: increment(1),
+    });
+  } catch {
+    // Silent fallback
   }
 }

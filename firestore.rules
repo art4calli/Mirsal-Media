@@ -26,7 +26,14 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function isAllowedEmail() {
+      return isVerifiedUser() && (
+        !exists(/databases/$(database)/documents/settings/access) ||
+        request.auth.token.email.lower() in get(/databases/$(database)/documents/settings/access).data.allowedEmails
+      );
     }
 
     function isValidUrl(url) {
@@ -35,6 +42,14 @@ service cloud.firestore {
 
     function isValidOptionalUrl(url) {
       return url is string && url.size() <= 2048 && (url.size() == 0 || url.matches('^https?://.*') || url.matches('^/.*'));
+    }
+
+    function isValidChannelValue(val) {
+      return val is string && val.size() <= 512 && (
+        val.size() == 0 ||
+        val.matches('^https?://.*') ||
+        val.matches('^tel:[+0-9\\-\\s()]+$')
+      );
     }
 
     function isValidAttachment(item) {
@@ -46,17 +61,56 @@ service cloud.firestore {
         && item.label is string && item.label.size() <= 100;
     }
 
+    function isNonNegInt(v) {
+      return v is int && v >= 0 && v <= 1000000000;
+    }
+
+    function isValidSourceStats(stats) {
+      return stats is map
+        && stats.keys().hasAll(['line', 'whatsapp', 'telegram', 'facebook', 'x', 'direct'])
+        && stats.keys().hasOnly(['line', 'whatsapp', 'telegram', 'facebook', 'x', 'direct'])
+        && isNonNegInt(stats.line)
+        && isNonNegInt(stats.whatsapp)
+        && isNonNegInt(stats.telegram)
+        && isNonNegInt(stats.facebook)
+        && isNonNegInt(stats.x)
+        && isNonNegInt(stats.direct);
+    }
+
+    function isValidCounterStep(nextVal, prevVal) {
+      return nextVal is int && nextVal >= prevVal && nextVal <= prevVal + 1;
+    }
+
+    function isValidAnalyticsIncrement() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'clicksCount', 'sourceStats'])
+        && ('viewsCount' in existing())
+        && ('clicksCount' in existing())
+        && ('sourceStats' in existing())
+        && isValidCounterStep(incoming().viewsCount, existing().viewsCount)
+        && isValidCounterStep(incoming().clicksCount, existing().clicksCount)
+        && isValidCounterStep(incoming().sourceStats.line, existing().sourceStats.line)
+        && isValidCounterStep(incoming().sourceStats.whatsapp, existing().sourceStats.whatsapp)
+        && isValidCounterStep(incoming().sourceStats.telegram, existing().sourceStats.telegram)
+        && isValidCounterStep(incoming().sourceStats.facebook, existing().sourceStats.facebook)
+        && isValidCounterStep(incoming().sourceStats.x, existing().sourceStats.x)
+        && isValidCounterStep(incoming().sourceStats.direct, existing().sourceStats.direct);
+    }
+
     function isValidMediaLink(data) {
       return data.keys().hasAll([
         'id', 'ownerId', 'title', 'description', 'mediaType',
         'sourceType', 'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
         'thumbnailUrl', 'targetUrl', 'redirectMode', 'attachments',
+        'isHidden', 'expiresAt', 'ctaUrl', 'ctaType',
+        'viewsCount', 'clicksCount', 'sourceStats',
         'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'id', 'ownerId', 'title', 'description', 'mediaType',
         'sourceType', 'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
         'thumbnailUrl', 'targetUrl', 'redirectMode', 'attachments',
+        'isHidden', 'expiresAt', 'ctaUrl', 'ctaType',
+        'viewsCount', 'clicksCount', 'sourceStats',
         'createdAt', 'updatedAt'
       ])
       && isValidId(data.id)
@@ -73,7 +127,74 @@ service cloud.firestore {
       && data.redirectMode in ['instant', 'page']
       && data.attachments is list && data.attachments.size() <= 10
       && (data.attachments.size() == 0 || isValidAttachment(data.attachments[0]))
+      && data.isHidden is bool
+      && data.expiresAt is int && data.expiresAt >= 0 && data.expiresAt <= 9999999999999
+      && isValidOptionalUrl(data.ctaUrl)
+      && data.ctaType in ['none', 'page', 'pdf']
+      && isNonNegInt(data.viewsCount)
+      && isNonNegInt(data.clicksCount)
+      && isValidSourceStats(data.sourceStats)
       && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidChannels(ch) {
+      return ch is map
+        && ch.keys().hasAll(['whatsapp', 'line', 'telegram', 'instagram', 'tiktok', 'facebook', 'phone', 'website'])
+        && ch.keys().hasOnly(['whatsapp', 'line', 'telegram', 'instagram', 'tiktok', 'facebook', 'phone', 'website'])
+        && isValidChannelValue(ch.whatsapp)
+        && isValidChannelValue(ch.line)
+        && isValidChannelValue(ch.telegram)
+        && isValidChannelValue(ch.instagram)
+        && isValidChannelValue(ch.tiktok)
+        && isValidChannelValue(ch.facebook)
+        && isValidChannelValue(ch.phone)
+        && isValidChannelValue(ch.website);
+    }
+
+    function isValidTranslations(tr) {
+      return tr is map
+        && tr.keys().hasAll(['ar', 'en', 'th'])
+        && tr.keys().hasOnly(['ar', 'en', 'th'])
+        && tr.ar is map && tr.ar.size() <= 80
+        && tr.en is map && tr.en.size() <= 80
+        && tr.th is map && tr.th.size() <= 80;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll([
+        'brandTitle', 'brandDescription', 'logoUrl',
+        'metaPixelId', 'tiktokPixelId', 'channels', 'translations', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'brandTitle', 'brandDescription', 'logoUrl',
+        'metaPixelId', 'tiktokPixelId', 'channels', 'translations', 'updatedAt'
+      ])
+      && data.brandTitle is string && data.brandTitle.size() >= 1 && data.brandTitle.size() <= 80
+      && data.brandDescription is string && data.brandDescription.size() <= 300
+      && isValidOptionalUrl(data.logoUrl)
+      && data.metaPixelId is string && data.metaPixelId.size() <= 32 && data.metaPixelId.matches('^[0-9]*$')
+      && data.tiktokPixelId is string && data.tiktokPixelId.size() <= 64 && data.tiktokPixelId.matches('^[a-zA-Z0-9_\\-]*$')
+      && isValidChannels(data.channels)
+      && isValidTranslations(data.translations)
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessControl(data) {
+      return data.keys().hasAll([
+        'ownerUid', 'allowedEmails', 'operatorName', 'operatorCodeHash', 'requireSecondStep', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerUid', 'allowedEmails', 'operatorName', 'operatorCodeHash', 'requireSecondStep', 'updatedAt'
+      ])
+      && isValidOwnerId(data.ownerUid)
+      && data.allowedEmails is list
+      && data.allowedEmails.size() >= 1
+      && data.allowedEmails.size() <= 20
+      && data.allowedEmails[0] is string && data.allowedEmails[0].size() >= 3 && data.allowedEmails[0].size() <= 160
+      && data.operatorName is string && data.operatorName.size() >= 1 && data.operatorName.size() <= 60
+      && data.operatorCodeHash is string && data.operatorCodeHash.size() <= 128 && data.operatorCodeHash.matches('^[a-f0-9]*$')
+      && data.requireSecondStep is bool
       && data.updatedAt is timestamp;
     }
 
@@ -87,28 +208,90 @@ service cloud.firestore {
         && isValidMediaLink(incoming())
         && incoming().id == linkId
         && incoming().ownerId == request.auth.uid
+        && incoming().viewsCount == 0
+        && incoming().clicksCount == 0
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && isAllowedEmail();
 
-      allow update: if isVerifiedUser()
-        && isValidId(linkId)
+      allow update: if isValidId(linkId)
         && resource != null
-        && existing().ownerId == request.auth.uid
         && isValidMediaLink(incoming())
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'description', 'mediaType', 'sourceType',
-          'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
-          'thumbnailUrl', 'targetUrl', 'redirectMode', 'attachments', 'updatedAt'
-        ]);
+        && (
+          (
+            isVerifiedUser()
+            && existing().ownerId == request.auth.uid
+            && incoming().updatedAt == request.time
+            && (!('viewsCount' in existing()) || incoming().viewsCount == existing().viewsCount)
+            && (!('clicksCount' in existing()) || incoming().clicksCount == existing().clicksCount)
+            && (!('sourceStats' in existing()) || incoming().sourceStats == existing().sourceStats)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'mediaType', 'sourceType',
+              'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
+              'thumbnailUrl', 'targetUrl', 'redirectMode', 'attachments',
+              'isHidden', 'expiresAt', 'ctaUrl', 'ctaType',
+              'viewsCount', 'clicksCount', 'sourceStats', 'updatedAt'
+            ])
+            && isAllowedEmail()
+          )
+          ||
+          (
+            incoming().updatedAt == existing().updatedAt
+            && isValidAnalyticsIncrement()
+          )
+        );
 
       allow delete: if isVerifiedUser()
         && isValidId(linkId)
         && resource != null
-        && existing().ownerId == request.auth.uid;
+        && existing().ownerId == request.auth.uid
+        && isAllowedEmail();
+    }
+
+    match /settings/site {
+      allow get: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidSiteSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAllowedEmail();
+
+      allow update: if isVerifiedUser()
+        && resource != null
+        && isValidSiteSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'brandTitle', 'brandDescription', 'logoUrl',
+          'metaPixelId', 'tiktokPixelId', 'channels', 'translations', 'updatedAt'
+        ])
+        && isAllowedEmail();
+    }
+
+    match /settings/access {
+      allow get: if isVerifiedUser() && (
+        !exists(/databases/$(database)/documents/settings/access) ||
+        request.auth.token.email.lower() in existing().allowedEmails
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidAccessControl(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && request.auth.token.email.lower() in incoming().allowedEmails
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && resource != null
+        && isValidAccessControl(incoming())
+        && request.auth.token.email.lower() in existing().allowedEmails
+        && incoming().ownerUid == existing().ownerUid
+        && request.auth.token.email.lower() in incoming().allowedEmails
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'allowedEmails', 'operatorName', 'operatorCodeHash', 'requireSecondStep', 'updatedAt'
+        ]);
     }
   }
 }

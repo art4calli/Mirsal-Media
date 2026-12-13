@@ -2,29 +2,40 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Check,
+  Clock,
   Copy,
   ExternalLink,
   Eye,
+  FileText,
   Film,
   Image as ImageIcon,
   Link2,
   Loader2,
+  Megaphone,
   Music,
   Plus,
+  QrCode,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import { buildLineExternalUrl, inferMediaTypeFromUrl, parseMediaInput } from '../lib/mediaParser';
-import { createMediaLink, updateMediaLink } from '../lib/linksService';
+import {
+  buildLineExternalUrl,
+  inferMediaTypeFromUrl,
+  parseMediaInput,
+} from '../lib/mediaParser';
+import { createMediaLink, resolveCtaType, updateMediaLink } from '../lib/linksService';
 import {
   AttachmentType,
+  CtaType,
+  EMPTY_SOURCE_STATS,
   LINK_CONSTRAINTS,
   MediaAttachment,
   MediaLink,
   MediaType,
   RedirectMode,
 } from '../types/mediaLink';
+import { QrCodeModal } from './QrCodeModal';
 import { SocialPreviewSimulator } from './SocialPreviewSimulator';
 
 interface LinkStudioProps {
@@ -72,6 +83,15 @@ const DEMO_PRESETS: Array<{
   },
 ];
 
+function formatDateTimeLocal(ms: number): string {
+  if (!ms || ms <= 0) return '';
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours(),
+  )}:${pad(d.getMinutes())}`;
+}
+
 export const LinkStudio: React.FC<LinkStudioProps> = ({
   user,
   authReady,
@@ -88,6 +108,9 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
   const [customThumbnailUrl, setCustomThumbnailUrl] = useState('');
   const [targetUrl, setTargetUrl] = useState('');
   const [redirectMode, setRedirectMode] = useState<RedirectMode>('instant');
+  const [ctaUrl, setCtaUrl] = useState('');
+  const [ctaType, setCtaType] = useState<CtaType>('page');
+  const [expiresAtInput, setExpiresAtInput] = useState('');
   const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
@@ -95,6 +118,8 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
   const [lastSavedLink, setLastSavedLink] = useState<MediaLink | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedLineUrl, setCopiedLineUrl] = useState(false);
+  const [copiedPromo, setCopiedPromo] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
 
   useEffect(() => {
     if (editingLink) {
@@ -104,15 +129,22 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       setDescription(editingLink.description);
       setTargetUrl(editingLink.targetUrl || '');
       setRedirectMode(editingLink.redirectMode || 'page');
+      setCtaUrl(editingLink.ctaUrl || '');
+      setCtaType(
+        editingLink.ctaType === 'pdf'
+          ? 'pdf'
+          : editingLink.ctaType === 'page'
+            ? 'page'
+            : 'page',
+      );
+      setExpiresAtInput(formatDateTimeLocal(editingLink.expiresAt || 0));
       setAttachments(editingLink.attachments || []);
       setCustomThumbnailUrl(
         (editingLink.sourceType === 'gdrive' &&
           editingLink.thumbnailUrl === `/api/media/thumb/${editingLink.gdriveFileId}.jpg`) ||
-          editingLink.sourceType === 'youtube'
-          ? editingLink.sourceType === 'youtube' &&
-            editingLink.thumbnailUrl.includes('i.ytimg.com/vi/')
-            ? ''
-            : editingLink.thumbnailUrl
+          (editingLink.sourceType === 'youtube' &&
+            editingLink.thumbnailUrl.includes('i.ytimg.com/vi/'))
+          ? ''
           : editingLink.thumbnailUrl,
       );
       setErrorMsg(null);
@@ -130,6 +162,12 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
 
   const previewShareId = editingLink?.id || lastSavedLink?.id || 'demo1234';
   const liveShareUrl = `${origin}/v/${previewShareId}`;
+
+  const expiresAtMs = useMemo(() => {
+    if (!expiresAtInput) return 0;
+    const ms = new Date(expiresAtInput).getTime();
+    return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  }, [expiresAtInput]);
 
   const absoluteThumbForSimulator = useMemo(() => {
     if (!parsed.thumbnailUrl) return '';
@@ -150,6 +188,27 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     }
   };
 
+  const handleTargetOrCtaChange = (val: string, isTarget: boolean) => {
+    if (isTarget) {
+      setTargetUrl(val);
+    } else {
+      setCtaUrl(val);
+    }
+    if (/\.pdf(\?|$|#)/i.test(val.trim())) {
+      setCtaType('pdf');
+    } else if (val.trim() && ctaType === 'none') {
+      setCtaType('page');
+    }
+  };
+
+  const applyExpiryPreset = (hours: number) => {
+    if (hours <= 0) {
+      setExpiresAtInput('');
+      return;
+    }
+    setExpiresAtInput(formatDateTimeLocal(Date.now() + hours * 3600 * 1000));
+  };
+
   const applyDemoPreset = (preset: (typeof DEMO_PRESETS)[number]) => {
     const absoluteUrl = preset.originalUrl.startsWith('/')
       ? `${origin}${preset.originalUrl}`
@@ -165,6 +224,9 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     setCustomThumbnailUrl(absoluteThumb);
     setTargetUrl(preset.targetUrl);
     setRedirectMode(preset.redirectMode);
+    setCtaUrl('');
+    setCtaType('page');
+    setExpiresAtInput('');
     setAttachments([]);
     setErrorMsg(null);
   };
@@ -174,10 +236,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     setAttachments((prev) => [...prev, { type: 'image', url: '', label: '' }]);
   };
 
-  const handleUpdateAttachment = (
-    index: number,
-    patch: Partial<MediaAttachment>,
-  ) => {
+  const handleUpdateAttachment = (index: number, patch: Partial<MediaAttachment>) => {
     setAttachments((prev) =>
       prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)),
     );
@@ -200,6 +259,12 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
         label: a.label.trim(),
       }));
 
+    const effectiveCtaUrl = mediaType === 'link' ? '' : ctaUrl.trim();
+    const effectiveCtaType = resolveCtaType(
+      mediaType === 'link' ? targetUrl : effectiveCtaUrl,
+      ctaType,
+    );
+
     onPreviewWatch({
       id: previewShareId,
       ownerId: user?.uid || 'preview',
@@ -214,6 +279,13 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       targetUrl: parsed.targetUrl,
       redirectMode: mediaType === 'link' ? redirectMode : 'page',
       attachments: cleanAttachments,
+      isHidden: editingLink?.isHidden ?? false,
+      expiresAt: expiresAtMs,
+      ctaUrl: effectiveCtaUrl,
+      ctaType: effectiveCtaType,
+      viewsCount: editingLink?.viewsCount ?? 0,
+      clicksCount: editingLink?.clicksCount ?? 0,
+      sourceStats: editingLink?.sourceStats ?? { ...EMPTY_SOURCE_STATS },
     });
   };
 
@@ -248,6 +320,12 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     try {
       const activeAttachments =
         mediaType === 'link' && redirectMode === 'instant' ? [] : attachments;
+      const effectiveCtaUrl =
+        mediaType === 'link' ? '' : ctaUrl.trim();
+      const effectiveCtaType = resolveCtaType(
+        mediaType === 'link' ? targetUrl : effectiveCtaUrl,
+        ctaType,
+      );
 
       const draftPayload = {
         title,
@@ -258,10 +336,13 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
         targetUrl: mediaType === 'link' ? targetUrl : '',
         redirectMode: mediaType === 'link' ? redirectMode : ('page' as RedirectMode),
         attachments: activeAttachments,
+        expiresAt: expiresAtMs,
+        ctaUrl: effectiveCtaUrl,
+        ctaType: effectiveCtaType,
       };
 
       if (editingLink) {
-        const updates = await updateMediaLink(editingLink.id, draftPayload);
+        const updates = await updateMediaLink(editingLink, draftPayload);
         const updatedItem: MediaLink = { ...editingLink, ...updates };
         setLastSavedLink(updatedItem);
         onSaved(updatedItem, false);
@@ -277,11 +358,15 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     }
   };
 
+  const savedShareUrl = lastSavedLink ? `${origin}/v/${lastSavedLink.id}` : liveShareUrl;
+  const savedLineShareUrl = buildLineExternalUrl(
+    savedShareUrl.includes('?') ? `${savedShareUrl}&via=line` : `${savedShareUrl}?via=line`,
+  );
+
   const handleCopyGenerated = async () => {
     if (!lastSavedLink) return;
-    const url = `${origin}/v/${lastSavedLink.id}`;
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(savedShareUrl);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 2000);
     } catch {
@@ -291,13 +376,31 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
 
   const handleCopyLineGenerated = async () => {
     if (!lastSavedLink) return;
-    const url = buildLineExternalUrl(`${origin}/v/${lastSavedLink.id}`);
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(savedLineShareUrl);
       setCopiedLineUrl(true);
       setTimeout(() => setCopiedLineUrl(false), 2000);
     } catch {
       // Clipboard fallback ignored
+    }
+  };
+
+  const handleCopyPromoTemplate = async () => {
+    const activeTitle = (lastSavedLink?.title || title).trim() || 'عرض خاص';
+    const activeDesc = (lastSavedLink?.description || description).trim();
+    const msgLines = [
+      activeTitle,
+      activeDesc ? activeDesc : null,
+      '',
+      `رابط المشاهدة والتفاصيل:\n${savedLineShareUrl}`,
+    ].filter((l) => l !== null);
+
+    try {
+      await navigator.clipboard.writeText(msgLines.join('\n'));
+      setCopiedPromo(true);
+      setTimeout(() => setCopiedPromo(false), 2000);
+    } catch {
+      // Ignore
     }
   };
 
@@ -308,6 +411,9 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     setCustomThumbnailUrl('');
     setTargetUrl('');
     setRedirectMode('instant');
+    setCtaUrl('');
+    setCtaType('page');
+    setExpiresAtInput('');
     setAttachments([]);
     setMediaType('video');
     setErrorMsg(null);
@@ -324,10 +430,10 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div>
             <h1 className="text-xl font-bold text-slate-900">
-              {editingLink ? 'تعديل رابط الموضوع' : 'إنشاء رابط مشاركة ذكي'}
+              {editingLink ? 'تعديل رابط الموضوع' : 'إنشاء رابط إعلاني ذكي'}
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              يدعم يوتيوب، Google Drive، الروابط المباشرة، وبطاقات الروابط الخارجية
+              يدعم يوتيوب، Google Drive، الروابط المباشرة، ملفات PDF، ومؤقتات العروض
             </p>
           </div>
           {editingLink && (
@@ -420,13 +526,13 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
             {originalUrl.trim() && parsed.sourceType === 'youtube' && parsed.youtubeVideoId && (
               <p className="text-xs text-teal-800 leading-relaxed">
                 تم التعرف على فيديو يوتيوب · المعرف:{' '}
-                <span className="font-mono">{parsed.youtubeVideoId}</span> · تم جلب صورة الغلاف تلقائياً وتشغيله عبر مشغل يوتيوب.
+                <span className="font-mono">{parsed.youtubeVideoId}</span> · تم جلب صورة الغلاف تلقائياً.
               </p>
             )}
             {originalUrl.trim() && parsed.sourceType === 'gdrive' && parsed.gdriveFileId && (
               <p className="text-xs text-teal-800 leading-relaxed">
                 تم التعرف على رابط Google Drive · المعرف:{' '}
-                <span className="font-mono">{parsed.gdriveFileId}</span> · تذكير: تأكد أن مشاركة الملف مضبوطة على «أي شخص لديه الرابط».
+                <span className="font-mono">{parsed.gdriveFileId}</span> · تأكد أن المشاركة على «أي شخص لديه الرابط».
               </p>
             )}
             {originalUrl.trim() && parsed.sourceType === 'direct' && parsed.canInlinePlayInTelegram && (
@@ -441,7 +547,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
             <div className="space-y-4 p-4 bg-slate-50 border border-slate-200 rounded-lg">
               <div className="space-y-2">
                 <label htmlFor="target-url" className="block text-sm font-medium text-slate-800">
-                  الرابط الخارجي المستهدف (يُفتح عند النقر على الصورة)
+                  الرابط الخارجي المستهدف أو رابط ملف PDF
                 </label>
                 <div className="relative">
                   <input
@@ -449,47 +555,76 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                     type="url"
                     dir="ltr"
                     value={targetUrl}
-                    onChange={(e) => setTargetUrl(e.target.value)}
-                    placeholder="https://your-destination-site.com/offer"
+                    onChange={(e) => handleTargetOrCtaChange(e.target.value, true)}
+                    placeholder="https://your-site.com/offer  أو  https://example.com/catalog.pdf"
                     className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 font-mono text-slate-800 placeholder:text-slate-400"
                   />
                   <ExternalLink className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <span className="block text-sm font-medium text-slate-800">
-                  سلوك النقر على البطاقة في المحادثة
-                </span>
-                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-200/70 rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => setRedirectMode('instant')}
-                    className={`py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                      redirectMode === 'instant'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    فتح فوري للرابط الخارجي
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRedirectMode('page')}
-                    className={`py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                      redirectMode === 'page'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    فتح صفحة مع زر انتقال
-                  </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-slate-700">
+                    سلوك النقر في المحادثة
+                  </span>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/70 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setRedirectMode('instant')}
+                      className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                        redirectMode === 'instant'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      فتح فوري
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRedirectMode('page')}
+                      className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                        redirectMode === 'page'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      فتح صفحة
+                    </button>
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  {redirectMode === 'instant'
-                    ? 'عند النقر في المحادثة، يُحوّل الزائر فوراً إلى الرابط الخارجي مع بقاء صورتك ظاهرة في الدردشة.'
-                    : 'عند النقر، تفتح صفحة أنيقة تعرض الصورة والعنوان والوصف والمرفقات مع زر واضح للانتقال إلى الرابط الخارجي.'}
-                </p>
+
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-slate-700">
+                    نوع الزر داخل الصفحة
+                  </span>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-200/70 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setCtaType('page')}
+                      className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                        ctaType !== 'pdf'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>فتح صفحة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCtaType('pdf')}
+                      className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                        ctaType === 'pdf'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>ملف PDF</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -510,7 +645,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
               maxLength={LINK_CONSTRAINTS.TITLE_MAX}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="مثال: شرح طريقة استخدام الأداة الجديدة خطوة بخطوة"
+              placeholder="مثال: عرض خاص لفترة محدودة — خصم 30%"
               className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 text-slate-900 placeholder:text-slate-400"
             />
           </div>
@@ -536,11 +671,85 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
             />
           </div>
 
+          {/* Optional External Page / PDF Button for Video/Image/GIF */}
+          {mediaType !== 'link' && (
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="cta-url" className="text-xs font-medium text-slate-800">
+                  رابط خارجي إضافي أو ملف PDF يظهر كزر أسفل المحتوى (اختياري)
+                </label>
+                <div className="flex items-center gap-1 p-0.5 bg-slate-200/80 rounded-md">
+                  <button
+                    type="button"
+                    onClick={() => setCtaType('page')}
+                    className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer ${
+                      ctaType !== 'pdf' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                    }`}
+                  >
+                    فتح صفحة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCtaType('pdf')}
+                    className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer ${
+                      ctaType === 'pdf' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                    }`}
+                  >
+                    ملف PDF
+                  </button>
+                </div>
+              </div>
+              <input
+                id="cta-url"
+                type="url"
+                dir="ltr"
+                value={ctaUrl}
+                onChange={(e) => handleTargetOrCtaChange(e.target.value, false)}
+                placeholder="https://example.com/offer  أو  https://example.com/catalog.pdf"
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 font-mono text-slate-800"
+              />
+            </div>
+          )}
+
+          {/* Optional Offer Countdown / Expiry */}
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800">
+                <Clock className="w-3.5 h-3.5 text-teal-700" />
+                <span>مؤقت العرض / تاريخ انتهاء الإعلان (اختياري)</span>
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                {[
+                  { label: 'بدون مؤقت', hours: 0 },
+                  { label: '+24 ساعة', hours: 24 },
+                  { label: '+3 أيام', hours: 72 },
+                  { label: '+7 أيام', hours: 168 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyExpiryPreset(preset.hours)}
+                    className="px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded transition-colors cursor-pointer"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <input
+              type="datetime-local"
+              dir="ltr"
+              value={expiresAtInput}
+              onChange={(e) => setExpiresAtInput(e.target.value)}
+              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 font-mono text-slate-800"
+            />
+          </div>
+
           {/* Optional Custom Thumbnail */}
           {mediaType !== 'link' && (
             <div className="space-y-2">
               <label htmlFor="custom-thumb" className="block text-sm font-medium text-slate-800">
-                صورة الغلاف المخصصة (اختياري — تدعم JPG / PNG / GIF أو رابط Drive)
+                صورة الغلاف المخصصة (اختياري — JPG / PNG / GIF أو رابط Drive)
               </label>
               <input
                 id="custom-thumb"
@@ -548,7 +757,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                 dir="ltr"
                 value={customThumbnailUrl}
                 onChange={(e) => setCustomThumbnailUrl(e.target.value)}
-                placeholder="اتركه فارغاً لاستخراج صورة الغلاف تلقائياً من Google Drive أو يوتيوب"
+                placeholder="اتركه فارغاً لاستخراج صورة الغلاف تلقائياً"
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 font-mono text-slate-800 placeholder:text-slate-400"
               />
             </div>
@@ -563,7 +772,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                     مرفقات إضافية داخل الصفحة (اختياري)
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    أضف صوراً إضافية أو مقاطع فيديو أو ملفات صوتية تظهر أسفل الموضوع ({attachments.length}/{LINK_CONSTRAINTS.MAX_ATTACHMENTS})
+                    أضف 3 صور أو 3 فيديوهات فأكثر لتتحول تلقائياً إلى معرض سلايد شو مع التكبير ({attachments.length}/{LINK_CONSTRAINTS.MAX_ATTACHMENTS})
                   </p>
                 </div>
                 <button
@@ -673,7 +882,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                   ? 'حفظ التعديلات'
                   : user
                     ? 'حفظ وتوليد رابط المشاركة'
-                    : 'تسجيل الدخول بـ Google وحفظ الرابط'}
+                    : 'تسجيل الدخول وحفظ الرابط'}
               </span>
             </button>
 
@@ -683,26 +892,36 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
               className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Eye className="w-4 h-4" />
-              <span>{mediaType === 'link' ? 'معاينة البطاقة' : 'معاينة صفحة الفيديو'}</span>
+              <span>معاينة الصفحة</span>
             </button>
           </div>
         </form>
 
-        {/* Success Share Bar */}
+        {/* Success Share Bar + Promo Copy + QR */}
         {lastSavedLink && (
           <div className="border-t border-slate-200 pt-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-teal-800">
                 تم تجهيز رابط المشاركة بنجاح
               </span>
-              <a
-                href={`/v/${lastSavedLink.id}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs font-medium text-slate-700 hover:text-slate-900 underline"
-              >
-                فتح الصفحة في تبويب جديد
-              </a>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyPromoTemplate}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {copiedPromo ? <Check className="w-3.5 h-3.5" /> : <Megaphone className="w-3.5 h-3.5" />}
+                  <span>{copiedPromo ? 'نُسخ قالب الإعلان' : 'نسخ قالب الرسالة الإعلانية'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>رمز QR</span>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -711,7 +930,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                   type="text"
                   readOnly
                   dir="ltr"
-                  value={buildLineExternalUrl(`${origin}/v/${lastSavedLink.id}`)}
+                  value={savedLineShareUrl}
                   className="flex-1 bg-transparent text-xs font-mono text-slate-800 px-2 focus:outline-none"
                 />
                 <button
@@ -720,22 +939,32 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-teal-700 hover:bg-teal-800 text-white rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {copiedLineUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedLineUrl ? 'نُسخ للاين' : 'نسخ للاين (متصفح خارجي)'}</span>
+                  <span>{copiedLineUrl ? 'نُسخ للاين' : 'نسخ للاين'}</span>
                 </button>
               </div>
 
               <div className="flex items-center justify-between gap-2 px-1">
                 <span className="text-[11px] text-slate-500">
-                  للواتساب وتلغرام وفيسبوك وإكس يمكنك نسخ الرابط العادي:
+                  للواتساب وتلغرام وفيسبوك وإكس:
                 </span>
-                <button
-                  type="button"
-                  onClick={handleCopyGenerated}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900 underline whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {copiedUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedUrl ? 'تم النسخ' : 'نسخ الرابط العادي'}</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleCopyGenerated}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900 underline whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {copiedUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedUrl ? 'تم النسخ' : 'نسخ الرابط العادي'}</span>
+                  </button>
+                  <a
+                    href={`/v/${lastSavedLink.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-medium text-teal-700 hover:text-teal-900 underline"
+                  >
+                    فتح الرابط
+                  </a>
+                </div>
               </div>
             </div>
           </div>
@@ -756,6 +985,13 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
           redirectMode={redirectMode}
         />
       </div>
+
+      <QrCodeModal
+        isOpen={qrOpen}
+        title={lastSavedLink?.title || title}
+        shareUrl={savedShareUrl}
+        onClose={() => setQrOpen(false)}
+      />
     </section>
   );
 };

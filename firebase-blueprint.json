@@ -25,9 +25,23 @@
       },
       "required": ["type", "url", "label"]
     },
+    "SourceStats": {
+      "title": "SourceStats",
+      "description": "Aggregated view counts grouped by traffic referral platform.",
+      "type": "object",
+      "properties": {
+        "line": { "type": "integer", "description": "Visits from LINE" },
+        "whatsapp": { "type": "integer", "description": "Visits from WhatsApp" },
+        "telegram": { "type": "integer", "description": "Visits from Telegram" },
+        "facebook": { "type": "integer", "description": "Visits from Facebook" },
+        "x": { "type": "integer", "description": "Visits from X / Twitter" },
+        "direct": { "type": "integer", "description": "Direct or other visits" }
+      },
+      "required": ["line", "whatsapp", "telegram", "facebook", "x", "direct"]
+    },
     "MediaLink": {
       "title": "MediaLink",
-      "description": "A shareable video, image, GIF, or external redirect card with Open Graph social preview metadata and optional attachments.",
+      "description": "A shareable promotional video, image, GIF, or external redirect card with Open Graph metadata, optional timer, CTA button, attachments, and analytics.",
       "type": "object",
       "properties": {
         "id": {
@@ -105,6 +119,37 @@
           "type": "array",
           "description": "Optional list of up to 10 extra images, videos, or audio files"
         },
+        "isHidden": {
+          "type": "boolean",
+          "description": "Whether the link is hidden from public visitors via the library eye toggle"
+        },
+        "expiresAt": {
+          "type": "integer",
+          "description": "Optional offer expiration timestamp in milliseconds (0 means no expiration)"
+        },
+        "ctaUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2048,
+          "description": "Optional external page URL or PDF file URL displayed as an action button"
+        },
+        "ctaType": {
+          "type": "string",
+          "enum": ["none", "page", "pdf"],
+          "description": "Action button style for ctaUrl or targetUrl"
+        },
+        "viewsCount": {
+          "type": "integer",
+          "description": "Total recorded public page views"
+        },
+        "clicksCount": {
+          "type": "integer",
+          "description": "Total recorded CTA and contact channel clicks"
+        },
+        "sourceStats": {
+          "type": "object",
+          "description": "Breakdown of views by messaging platform"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -130,7 +175,123 @@
         "targetUrl",
         "redirectMode",
         "attachments",
+        "isHidden",
+        "expiresAt",
+        "ctaUrl",
+        "ctaType",
+        "viewsCount",
+        "clicksCount",
+        "sourceStats",
         "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Public brand identity, social channels footer, pixel IDs, and trilingual translations.",
+      "type": "object",
+      "properties": {
+        "brandTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Custom brand title replacing default name"
+        },
+        "brandDescription": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Optional brand description"
+        },
+        "logoUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2048,
+          "description": "Brand logo image URL"
+        },
+        "metaPixelId": {
+          "type": "string",
+          "pattern": "^[0-9]*$",
+          "minLength": 0,
+          "maxLength": 32,
+          "description": "Optional Meta (Facebook) Pixel ID"
+        },
+        "tiktokPixelId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "Optional TikTok Pixel ID"
+        },
+        "channels": {
+          "type": "object",
+          "description": "Direct contact channel URLs displayed as icons in watch page footer"
+        },
+        "translations": {
+          "type": "object",
+          "description": "Trilingual UI dictionary (ar, en, th)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "brandTitle",
+        "brandDescription",
+        "logoUrl",
+        "metaPixelId",
+        "tiktokPixelId",
+        "channels",
+        "translations",
+        "updatedAt"
+      ]
+    },
+    "AccessControl": {
+      "title": "AccessControl",
+      "description": "PII-isolated admin email allowlist and second-step operator verification settings.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Bootstrap admin UID"
+        },
+        "allowedEmails": {
+          "type": "array",
+          "description": "Allowlist of up to 20 lowercase verified admin emails"
+        },
+        "operatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Operator display name shown in the dashboard top bar"
+        },
+        "operatorCodeHash": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "SHA-256 hash of the second-step access code"
+        },
+        "requireSecondStep": {
+          "type": "boolean",
+          "description": "Whether second-step name + access code verification is required"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "allowedEmails",
+        "operatorName",
+        "operatorCodeHash",
+        "requireSecondStep",
         "updatedAt"
       ]
     }
@@ -140,7 +301,19 @@
       "schema": {
         "$ref": "#/entities/MediaLink"
       },
-      "description": "Publicly viewable shared media and external link cards, writable only by their authenticated owner."
+      "description": "Publicly viewable promotional media and redirect cards, writable by verified allowed creators, with atomic +1 visitor analytics increments."
+    },
+    "/settings/site": {
+      "schema": {
+        "$ref": "#/entities/SiteSettings"
+      },
+      "description": "Publicly readable brand settings, contact footer icons, pixel IDs, and trilingual UI translations."
+    },
+    "/settings/access": {
+      "schema": {
+        "$ref": "#/entities/AccessControl"
+      },
+      "description": "PII-isolated admin allowlist and second-step operator verification settings."
     }
   }
 }
