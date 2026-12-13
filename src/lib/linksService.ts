@@ -71,11 +71,25 @@ function sanitizeAttachments(raw: unknown): MediaAttachment[] {
     const obj = item as Record<string, unknown>;
     const rawType = String(obj.type ?? 'image');
     const type: AttachmentType =
-      rawType === 'video' || rawType === 'audio' ? rawType : 'image';
-    const url = String(obj.url ?? '').trim().slice(0, LINK_CONSTRAINTS.URL_MAX);
+      rawType === 'video' ||
+      rawType === 'audio' ||
+      rawType === 'page' ||
+      rawType === 'pdf' ||
+      rawType === 'text'
+        ? rawType
+        : 'image';
     const label = String(obj.label ?? '').trim().slice(0, LINK_CONSTRAINTS.ATTACHMENT_LABEL_MAX);
+
+    if (type === 'text') {
+      const text = String(obj.text ?? '').trim().slice(0, LINK_CONSTRAINTS.ATTACHMENT_TEXT_MAX);
+      if (!label && !text) continue;
+      cleaned.push({ type: 'text', url: '', label, text });
+      continue;
+    }
+
+    const url = String(obj.url ?? '').trim().slice(0, LINK_CONSTRAINTS.URL_MAX);
     if (!isHttpUrl(url)) continue;
-    cleaned.push({ type, url, label });
+    cleaned.push({ type, url, label, text: '' });
   }
   return cleaned;
 }
@@ -185,8 +199,19 @@ function validateAttachmentsDraft(attachments: MediaAttachment[]): MediaAttachme
   const result: MediaAttachment[] = [];
   for (let i = 0; i < attachments.length; i++) {
     const item = attachments[i];
-    const url = item.url.trim().slice(0, LINK_CONSTRAINTS.URL_MAX);
-    const label = item.label.trim().slice(0, LINK_CONSTRAINTS.ATTACHMENT_LABEL_MAX);
+    const label = (item.label || '').trim().slice(0, LINK_CONSTRAINTS.ATTACHMENT_LABEL_MAX);
+
+    if (item.type === 'text') {
+      const text = (item.text || '').trim().slice(0, LINK_CONSTRAINTS.ATTACHMENT_TEXT_MAX);
+      if (!label && !text) continue;
+      if (result.length >= LINK_CONSTRAINTS.MAX_ATTACHMENTS) {
+        throw new Error(`الحد الأقصى للمرفقات الإضافية هو ${LINK_CONSTRAINTS.MAX_ATTACHMENTS}.`);
+      }
+      result.push({ type: 'text', url: '', label, text });
+      continue;
+    }
+
+    const url = (item.url || '').trim().slice(0, LINK_CONSTRAINTS.URL_MAX);
     if (!url) continue;
     if (!isHttpUrl(url)) {
       throw new Error(`رابط المرفق رقم ${i + 1} غير صالح. يجب أن يبدأ بـ https:// أو http://`);
@@ -194,7 +219,7 @@ function validateAttachmentsDraft(attachments: MediaAttachment[]): MediaAttachme
     if (result.length >= LINK_CONSTRAINTS.MAX_ATTACHMENTS) {
       throw new Error(`الحد الأقصى للمرفقات الإضافية هو ${LINK_CONSTRAINTS.MAX_ATTACHMENTS}.`);
     }
-    result.push({ type: item.type, url, label });
+    result.push({ type: item.type, url, label, text: '' });
   }
   return result;
 }
@@ -418,6 +443,8 @@ export async function updateLinkTranslations(
     const docRef = doc(db, COLLECTION, item.id);
     const liveSnap = await getDoc(docRef);
     const liveData = liveSnap.exists() ? (liveSnap.data() as Record<string, unknown>) : {};
+    const liveLink = liveSnap.exists() ? mapDocToMediaLink(liveSnap.id, liveData) : item;
+
     const liveViews =
       typeof liveData.viewsCount === 'number'
         ? toNonNegInt(liveData.viewsCount)
@@ -430,14 +457,29 @@ export async function updateLinkTranslations(
       ? sanitizeSourceStats(liveData.sourceStats)
       : item.sourceStats ?? { ...EMPTY_SOURCE_STATS };
 
+    const safeOriginalUrl = (liveLink.originalUrl || item.originalUrl || '').trim();
+    const safeResolvedUrl = (liveLink.resolvedMediaUrl || item.resolvedMediaUrl || safeOriginalUrl).trim();
+    const safeTargetUrl =
+      liveLink.mediaType === 'link'
+        ? (liveLink.targetUrl || safeResolvedUrl || safeOriginalUrl).trim()
+        : (liveLink.targetUrl || '').trim();
+
     await updateDoc(docRef, {
       title,
       description,
-      attachments: item.attachments ?? [],
-      isHidden: item.isHidden ?? false,
-      expiresAt: item.expiresAt ?? 0,
-      ctaUrl: item.ctaUrl ?? '',
-      ctaType: item.ctaType ?? 'none',
+      mediaType: liveLink.mediaType || 'video',
+      sourceType: liveLink.sourceType || 'direct',
+      originalUrl: safeOriginalUrl,
+      gdriveFileId: liveLink.gdriveFileId || '',
+      resolvedMediaUrl: safeResolvedUrl,
+      thumbnailUrl: liveLink.thumbnailUrl || '',
+      targetUrl: safeTargetUrl,
+      redirectMode: liveLink.redirectMode === 'instant' ? 'instant' : 'page',
+      attachments: sanitizeAttachments(liveLink.attachments),
+      isHidden: Boolean(liveLink.isHidden),
+      expiresAt: toNonNegInt(liveLink.expiresAt),
+      ctaUrl: liveLink.ctaUrl || '',
+      ctaType: liveLink.ctaType || 'none',
       translations,
       viewsCount: liveViews,
       clicksCount: liveClicks,
@@ -445,7 +487,7 @@ export async function updateLinkTranslations(
       updatedAt: serverTimestamp(),
     });
     return {
-      ...item,
+      ...liveLink,
       title,
       description,
       translations,
@@ -465,6 +507,8 @@ export async function toggleLinkVisibility(item: MediaLink, nextHidden: boolean)
     const docRef = doc(db, COLLECTION, item.id);
     const liveSnap = await getDoc(docRef);
     const liveData = liveSnap.exists() ? (liveSnap.data() as Record<string, unknown>) : {};
+    const liveLink = liveSnap.exists() ? mapDocToMediaLink(liveSnap.id, liveData) : item;
+
     const liveViews =
       typeof liveData.viewsCount === 'number'
         ? toNonNegInt(liveData.viewsCount)
@@ -477,13 +521,30 @@ export async function toggleLinkVisibility(item: MediaLink, nextHidden: boolean)
       ? sanitizeSourceStats(liveData.sourceStats)
       : item.sourceStats ?? { ...EMPTY_SOURCE_STATS };
 
+    const safeOriginalUrl = (liveLink.originalUrl || item.originalUrl || '').trim();
+    const safeResolvedUrl = (liveLink.resolvedMediaUrl || item.resolvedMediaUrl || safeOriginalUrl).trim();
+    const safeTargetUrl =
+      liveLink.mediaType === 'link'
+        ? (liveLink.targetUrl || safeResolvedUrl || safeOriginalUrl).trim()
+        : (liveLink.targetUrl || '').trim();
+
     await updateDoc(docRef, {
-      attachments: item.attachments ?? [],
+      title: (liveLink.title || item.title || 'موضوع').slice(0, LINK_CONSTRAINTS.TITLE_MAX),
+      description: (liveLink.description || '').slice(0, LINK_CONSTRAINTS.DESCRIPTION_MAX),
+      mediaType: liveLink.mediaType || 'video',
+      sourceType: liveLink.sourceType || 'direct',
+      originalUrl: safeOriginalUrl,
+      gdriveFileId: liveLink.gdriveFileId || '',
+      resolvedMediaUrl: safeResolvedUrl,
+      thumbnailUrl: liveLink.thumbnailUrl || '',
+      targetUrl: safeTargetUrl,
+      redirectMode: liveLink.redirectMode === 'instant' ? 'instant' : 'page',
+      attachments: sanitizeAttachments(liveLink.attachments),
       isHidden: nextHidden,
-      expiresAt: item.expiresAt ?? 0,
-      ctaUrl: item.ctaUrl ?? '',
-      ctaType: item.ctaType ?? 'none',
-      translations: sanitizeLinkTranslations(item.translations),
+      expiresAt: toNonNegInt(liveLink.expiresAt),
+      ctaUrl: liveLink.ctaUrl || '',
+      ctaType: liveLink.ctaType || 'none',
+      translations: sanitizeLinkTranslations(liveLink.translations),
       viewsCount: liveViews,
       clicksCount: liveClicks,
       sourceStats: liveStats,

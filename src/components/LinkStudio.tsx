@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  AlignRight,
   Check,
   Clock,
   Copy,
@@ -94,16 +95,37 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       setDescription(editingLink.description);
       setTargetUrl(editingLink.targetUrl || '');
       setRedirectMode(editingLink.redirectMode || 'page');
-      setCtaUrl(editingLink.ctaUrl || '');
+
+      const baseAttachments: MediaAttachment[] = (editingLink.attachments || []).map((a) => ({
+        ...a,
+        text: a.text || '',
+      }));
+
+      // Migrate legacy ctaUrl from non-link items directly into unified attachments list
+      if (editingLink.mediaType !== 'link' && editingLink.ctaUrl?.trim()) {
+        const legacyType: AttachmentType =
+          editingLink.ctaType === 'pdf' || /\.pdf(\?|$|#)/i.test(editingLink.ctaUrl)
+            ? 'pdf'
+            : 'page';
+        const alreadyIncluded = baseAttachments.some((a) => a.url === editingLink.ctaUrl);
+        if (!alreadyIncluded && baseAttachments.length < LINK_CONSTRAINTS.MAX_ATTACHMENTS) {
+          baseAttachments.push({
+            type: legacyType,
+            url: editingLink.ctaUrl,
+            label: '',
+            text: '',
+          });
+        }
+      }
+
+      setCtaUrl('');
       setCtaType(
         editingLink.ctaType === 'pdf'
           ? 'pdf'
-          : editingLink.ctaType === 'page'
-            ? 'page'
-            : 'page',
+          : 'page',
       );
       setExpiresAtInput(formatDateTimeLocal(editingLink.expiresAt || 0));
-      setAttachments(editingLink.attachments || []);
+      setAttachments(baseAttachments);
       setCustomThumbnailUrl(
         (editingLink.sourceType === 'gdrive' &&
           editingLink.thumbnailUrl === `/api/media/thumb/${editingLink.gdriveFileId}.jpg`) ||
@@ -176,7 +198,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
 
   const handleAddAttachment = () => {
     if (attachments.length >= LINK_CONSTRAINTS.MAX_ATTACHMENTS) return;
-    setAttachments((prev) => [...prev, { type: 'image', url: '', label: '' }]);
+    setAttachments((prev) => [...prev, { type: 'image', url: '', label: '', text: '' }]);
   };
 
   const handleUpdateAttachment = (index: number, patch: Partial<MediaAttachment>) => {
@@ -194,18 +216,23 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       setErrorMsg(parsed.errorMessage || 'أدخل رابطاً صالحاً للمعاينة.');
       return;
     }
-    const cleanAttachments = attachments
-      .filter((a) => a.url.trim().length > 0)
+    const cleanAttachments: MediaAttachment[] = attachments
+      .filter((a) =>
+        a.type === 'text'
+          ? Boolean(a.label.trim() || (a.text || '').trim())
+          : a.url.trim().length > 0,
+      )
       .map((a) => ({
         type: a.type,
-        url: a.url.trim(),
+        url: a.type === 'text' ? '' : a.url.trim(),
         label: a.label.trim(),
+        text: a.type === 'text' ? (a.text || '').trim() : '',
       }));
 
     const effectiveCtaUrl = mediaType === 'link' ? '' : ctaUrl.trim();
     const effectiveCtaType = resolveCtaType(
       mediaType === 'link' ? targetUrl : effectiveCtaUrl,
-      ctaType,
+      mediaType === 'link' ? ctaType : 'none',
     );
 
     onPreviewWatch({
@@ -264,11 +291,10 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
     try {
       const activeAttachments =
         mediaType === 'link' && redirectMode === 'instant' ? [] : attachments;
-      const effectiveCtaUrl =
-        mediaType === 'link' ? '' : ctaUrl.trim();
+      const effectiveCtaUrl = '';
       const effectiveCtaType = resolveCtaType(
-        mediaType === 'link' ? targetUrl : effectiveCtaUrl,
-        ctaType,
+        mediaType === 'link' ? targetUrl : '',
+        mediaType === 'link' ? ctaType : 'none',
       );
 
       const draftPayload = {
@@ -601,46 +627,6 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
             </p>
           </div>
 
-          {/* Optional External Page / PDF Button for Video/Image/GIF */}
-          {mediaType !== 'link' && (
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor="cta-url" className="text-xs font-medium text-slate-800">
-                  رابط خارجي إضافي أو ملف PDF يظهر كزر أسفل المحتوى (اختياري)
-                </label>
-                <div className="flex items-center gap-1 p-0.5 bg-slate-200/80 rounded-md">
-                  <button
-                    type="button"
-                    onClick={() => setCtaType('page')}
-                    className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer ${
-                      ctaType !== 'pdf' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                    }`}
-                  >
-                    فتح صفحة
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCtaType('pdf')}
-                    className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer ${
-                      ctaType === 'pdf' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                    }`}
-                  >
-                    ملف PDF
-                  </button>
-                </div>
-              </div>
-              <input
-                id="cta-url"
-                type="url"
-                dir="ltr"
-                value={ctaUrl}
-                onChange={(e) => handleTargetOrCtaChange(e.target.value, false)}
-                placeholder="https://example.com/offer  أو  https://example.com/catalog.pdf"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 font-mono text-slate-800"
-              />
-            </div>
-          )}
-
           {/* Optional Offer Countdown / Expiry */}
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -693,7 +679,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
             </div>
           )}
 
-          {/* Extra Media Attachments (Images, Videos, Audio) */}
+          {/* Extra Attachments (Image, Video, Audio, External Page, PDF File, Text Block) */}
           {showAttachmentsSection && (
             <div className="border-t border-slate-200 pt-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -702,7 +688,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                     مرفقات إضافية داخل الصفحة (اختياري)
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    أضف 3 صور أو 3 فيديوهات فأكثر لتتحول تلقائياً إلى معرض سلايد شو مع التكبير ({attachments.length}/{LINK_CONSTRAINTS.MAX_ATTACHMENTS})
+                    صورة / فيديو / صوت / رابط صفحة / ملف PDF / نص (أضف 3 صور أو 3 فيديوهات فأكثر لتتحول تلقائياً إلى سلايد شو) · {attachments.length}/{LINK_CONSTRAINTS.MAX_ATTACHMENTS}
                   </p>
                 </div>
                 <button
@@ -723,13 +709,16 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                       key={index}
                       className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-md">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-md">
                           {(
                             [
                               { value: 'image', label: 'صورة', icon: ImageIcon },
                               { value: 'video', label: 'فيديو', icon: Film },
                               { value: 'audio', label: 'صوت', icon: Music },
+                              { value: 'page', label: 'رابط صفحة', icon: ExternalLink },
+                              { value: 'pdf', label: 'بي دي اف', icon: FileText },
+                              { value: 'text', label: 'نص', icon: AlignRight },
                             ] as const
                           ).map(({ value, label, icon: Icon }) => (
                             <button
@@ -738,7 +727,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                               onClick={() =>
                                 handleUpdateAttachment(index, { type: value as AttachmentType })
                               }
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer ${
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
                                 att.type === value
                                   ? 'bg-white text-slate-900 shadow-sm'
                                   : 'text-slate-600 hover:text-slate-900'
@@ -754,35 +743,76 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
                           type="button"
                           onClick={() => handleRemoveAttachment(index)}
                           title="إزالة المرفق"
-                          className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors cursor-pointer"
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors shrink-0 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
-                      <input
-                        type="url"
-                        dir="ltr"
-                        value={att.url}
-                        onChange={(e) => handleUpdateAttachment(index, { url: e.target.value })}
-                        placeholder={
-                          att.type === 'audio'
-                            ? 'https://example.com/audio.mp3 أو رابط صوت من Drive'
-                            : att.type === 'video'
-                              ? 'رابط يوتيوب أو Drive أو MP4'
-                              : 'رابط صورة مباشرة أو من Google Drive'
-                        }
-                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 font-mono text-slate-800"
-                      />
+                      {att.type === 'text' ? (
+                        <div className="space-y-2">
+                          <input
+                            type="text"
+                            maxLength={LINK_CONSTRAINTS.ATTACHMENT_LABEL_MAX}
+                            value={att.label}
+                            onChange={(e) =>
+                              handleUpdateAttachment(index, { label: e.target.value })
+                            }
+                            placeholder="نص العنوان (مثال: تفاصيل العرض أو المزايا)"
+                            className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 text-slate-800 font-medium"
+                          />
+                          <textarea
+                            rows={3}
+                            maxLength={LINK_CONSTRAINTS.ATTACHMENT_TEXT_MAX}
+                            value={att.text || ''}
+                            onChange={(e) =>
+                              handleUpdateAttachment(index, { text: e.target.value })
+                            }
+                            placeholder="نص الوصف أو التفاصيل الإضافية..."
+                            className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 text-slate-800 resize-y"
+                          />
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <input
+                            type="url"
+                            dir="ltr"
+                            value={att.url}
+                            onChange={(e) =>
+                              handleUpdateAttachment(index, { url: e.target.value })
+                            }
+                            placeholder={
+                              att.type === 'audio'
+                                ? 'https://example.com/audio.mp3 أو رابط صوت من Drive'
+                                : att.type === 'video'
+                                  ? 'رابط يوتيوب أو Drive أو MP4'
+                                  : att.type === 'page'
+                                    ? 'https://example.com/page'
+                                    : att.type === 'pdf'
+                                      ? 'https://example.com/catalog.pdf'
+                                      : 'رابط صورة مباشرة أو من Google Drive'
+                            }
+                            className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 font-mono text-slate-800"
+                          />
 
-                      <input
-                        type="text"
-                        maxLength={LINK_CONSTRAINTS.ATTACHMENT_LABEL_MAX}
-                        value={att.label}
-                        onChange={(e) => handleUpdateAttachment(index, { label: e.target.value })}
-                        placeholder="وصف مختصر للمرفق (اختياري)"
-                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 text-slate-800"
-                      />
+                          <input
+                            type="text"
+                            maxLength={LINK_CONSTRAINTS.ATTACHMENT_LABEL_MAX}
+                            value={att.label}
+                            onChange={(e) =>
+                              handleUpdateAttachment(index, { label: e.target.value })
+                            }
+                            placeholder={
+                              att.type === 'page'
+                                ? 'نص الزر (اختياري — الافتراضي: فتح الصفحة)'
+                                : att.type === 'pdf'
+                                  ? 'نص الزر (اختياري — الافتراضي: عرض ملف PDF)'
+                                  : 'وصف مختصر للمرفق (اختياري)'
+                            }
+                            className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 text-slate-800"
+                          />
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

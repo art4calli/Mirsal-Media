@@ -40,7 +40,7 @@ import { SettingsPage } from './components/SettingsPage';
 import { VercelDeployGuide } from './components/VercelDeployGuide';
 import { WatchPage } from './components/WatchPage';
 
-type DashboardTab = 'create' | 'library' | 'settings' | 'guide';
+type DashboardTab = 'home' | 'create' | 'library' | 'settings' | 'guide';
 
 function extractWatchIdFromPath(pathname: string): string | null {
   const match = pathname.match(/^\/v\/([a-zA-Z0-9_-]{4,64})\/?$/);
@@ -68,7 +68,7 @@ function AppContent() {
 
   const [locale, setLocale] = useState<SupportedLocale>(getAdminLocale);
   const [watchLocale, setWatchLocale] = useState<SupportedLocale>(detectVisitorLocale);
-  const [activeTab, setActiveTab] = useState<DashboardTab>('create');
+  const [activeTab, setActiveTab] = useState<DashboardTab>('home');
 
   const [links, setLinks] = useState<MediaLink[]>([]);
   const [loadingLinks, setLoadingLinks] = useState(false);
@@ -246,7 +246,7 @@ function AppContent() {
     await logOut();
     setEditingLink(null);
     setLinks([]);
-    setActiveTab('create');
+    setActiveTab('home');
   };
 
   const handleVerifySecondStep = async (e: React.FormEvent) => {
@@ -356,7 +356,7 @@ function AppContent() {
   const navigateToHome = () => {
     setPreviewWatchItem(null);
     setActiveWatchId(null);
-    setActiveTab('create');
+    setActiveTab('home');
     if (window.location.pathname !== '/') {
       window.history.pushState({}, '', '/');
     }
@@ -698,7 +698,7 @@ function AppContent() {
               aria-label="Home"
               title="الرئيسية"
               className={`p-2 rounded-lg transition-colors shrink-0 cursor-pointer ${
-                activeTab === 'create'
+                activeTab === 'home'
                   ? 'text-teal-700 bg-teal-50'
                   : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
               }`}
@@ -795,20 +795,35 @@ function AppContent() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-7 space-y-8">
-        {/* Brand Identity Hero Header (Logo + Title + Optional Description) */}
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-center gap-4">
-          {renderBrandAvatar('w-12 h-12')}
-          <div className="min-w-0 space-y-0.5">
-            <h2 className="text-lg font-bold text-slate-900 truncate">
-              {siteSettings.brandTitle}
-            </h2>
-            {siteSettings.brandDescription && (
-              <p className="text-xs text-slate-600 leading-relaxed">
-                {siteSettings.brandDescription}
-              </p>
-            )}
+        {activeTab === 'home' && (
+          <div className="min-h-[60vh] flex items-center justify-center py-6">
+            <div className="max-w-xl w-full bg-white border border-slate-200 rounded-2xl p-10 sm:p-14 flex flex-col items-center text-center gap-5 shadow-sm">
+              {siteSettings.logoUrl ? (
+                <img
+                  src={siteSettings.logoUrl}
+                  alt={siteSettings.brandTitle}
+                  referrerPolicy="no-referrer"
+                  className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl object-cover border border-slate-200 bg-white shrink-0"
+                />
+              ) : (
+                <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl bg-slate-900 text-white flex items-center justify-center font-bold text-4xl shrink-0">
+                  {(siteSettings.brandTitle || 'م').slice(0, 1)}
+                </div>
+              )}
+
+              <div className="space-y-2.5 max-w-md">
+                <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
+                  {siteSettings.brandTitle}
+                </h1>
+                {siteSettings.brandDescription.trim() && (
+                  <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                    {siteSettings.brandDescription}
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
+        )}
 
         {activeTab === 'create' && (
           <LinkStudio

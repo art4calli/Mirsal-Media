@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlignRight,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -199,19 +200,23 @@ export const WatchPage: React.FC<WatchPageProps> = ({
     return () => window.clearInterval(timer);
   }, [item?.expiresAt]);
 
-  // Build unified image, video, and audio collections
-  const { allImages, allVideos, allAudios } = useMemo(() => {
+  // Build unified image, video, audio, text, and action link collections
+  const { allImages, allVideos, allAudios, allTextBlocks, allActionLinks } = useMemo(() => {
     if (!item) {
       return {
         allImages: [] as GalleryImageItem[],
         allVideos: [] as GalleryVideoItem[],
         allAudios: [] as Array<{ src: string; driveId: string; kind: string; label: string }>,
+        allTextBlocks: [] as Array<{ title: string; text: string }>,
+        allActionLinks: [] as Array<{ type: 'page' | 'pdf'; url: string; label: string }>,
       };
     }
 
     const imgs: GalleryImageItem[] = [];
     const vids: GalleryVideoItem[] = [];
     const auds: Array<{ src: string; driveId: string; kind: string; label: string }> = [];
+    const txtBlocks: Array<{ title: string; text: string }> = [];
+    const actionLinks: Array<{ type: 'page' | 'pdf'; url: string; label: string }> = [];
 
     if (item.mediaType === 'video') {
       vids.push({
@@ -229,6 +234,27 @@ export const WatchPage: React.FC<WatchPageProps> = ({
     }
 
     for (const att of item.attachments || []) {
+      if (att.type === 'text') {
+        const cleanTitle = (att.label || '').trim();
+        const cleanText = (att.text || '').trim();
+        if (cleanTitle || cleanText) {
+          txtBlocks.push({ title: cleanTitle, text: cleanText });
+        }
+        continue;
+      }
+
+      if (att.type === 'page' || att.type === 'pdf') {
+        const cleanUrl = (att.url || '').trim();
+        if (/^https?:\/\//i.test(cleanUrl)) {
+          actionLinks.push({
+            type: att.type,
+            url: cleanUrl,
+            label: (att.label || '').trim(),
+          });
+        }
+        continue;
+      }
+
       const resolved = resolveAttachmentMedia(att);
       if (att.type === 'image') {
         imgs.push({ src: resolved.src, label: att.label || item.title });
@@ -261,7 +287,13 @@ export const WatchPage: React.FC<WatchPageProps> = ({
       }
     }
 
-    return { allImages: imgs, allVideos: vids, allAudios: auds };
+    return {
+      allImages: imgs,
+      allVideos: vids,
+      allAudios: auds,
+      allTextBlocks: txtBlocks,
+      allActionLinks: actionLinks,
+    };
   }, [item]);
 
   const useImageSlideshow = allImages.length >= 3;
@@ -895,25 +927,76 @@ export const WatchPage: React.FC<WatchPageProps> = ({
                 </p>
               )}
 
-              {/* External Webpage or PDF Action Button */}
-              {hasActionUrl && (
-                <div className="border-t border-slate-800 pt-4">
-                  <a
-                    href={actionUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={handleTrackOutboundClick}
-                    className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-xl transition-colors"
-                  >
-                    {isActionPdf ? (
-                      <FileText className="w-4 h-4" />
-                    ) : (
-                      <ExternalLink className="w-4 h-4" />
-                    )}
-                    <span>
-                      {isActionPdf ? tr('watchOpenPdfBtn') : tr('watchOpenPageBtn')}
-                    </span>
-                  </a>
+              {/* Attached Text Blocks (Title + Description) */}
+              {allTextBlocks.length > 0 && (
+                <div className="border-t border-slate-800 pt-4 space-y-3">
+                  {allTextBlocks.map((blk, idx) => (
+                    <div
+                      key={`txt-${idx}`}
+                      className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 space-y-1.5"
+                    >
+                      {blk.title && (
+                        <h3 className="flex items-center gap-2 text-base font-semibold text-white">
+                          <AlignRight className="w-4 h-4 text-teal-400 shrink-0" />
+                          <span>{blk.title}</span>
+                        </h3>
+                      )}
+                      {blk.text && (
+                        <p className="text-sm text-slate-300 leading-relaxed whitespace-pre-line">
+                          {blk.text}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* External Webpage or PDF Action Buttons (primary target/cta + attached page/pdf links) */}
+              {(hasActionUrl || allActionLinks.length > 0) && (
+                <div className="border-t border-slate-800 pt-4 flex flex-wrap items-center gap-3">
+                  {hasActionUrl && (
+                    <a
+                      href={actionUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={handleTrackOutboundClick}
+                      className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-xl transition-colors"
+                    >
+                      {isActionPdf ? (
+                        <FileText className="w-4 h-4" />
+                      ) : (
+                        <ExternalLink className="w-4 h-4" />
+                      )}
+                      <span>
+                        {isActionPdf ? tr('watchOpenPdfBtn') : tr('watchOpenPageBtn')}
+                      </span>
+                    </a>
+                  )}
+
+                  {allActionLinks.map((act, idx) => {
+                    const actIsPdf =
+                      act.type === 'pdf' || /\.pdf(\?|$|#)/i.test(act.url);
+                    return (
+                      <a
+                        key={`act-${idx}`}
+                        href={act.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={handleTrackOutboundClick}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-xl transition-colors"
+                      >
+                        {actIsPdf ? (
+                          <FileText className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <ExternalLink className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>
+                          {act.label ||
+                            (actIsPdf ? tr('watchOpenPdfBtn') : tr('watchOpenPageBtn'))}
+                        </span>
+                      </a>
+                    );
+                  })}
                 </div>
               )}
 

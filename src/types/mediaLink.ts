@@ -1,7 +1,7 @@
 export type MediaType = 'video' | 'image' | 'gif' | 'link';
 export type SourceType = 'gdrive' | 'youtube' | 'direct';
 export type RedirectMode = 'instant' | 'page';
-export type AttachmentType = 'image' | 'video' | 'audio';
+export type AttachmentType = 'image' | 'video' | 'audio' | 'page' | 'pdf' | 'text';
 export type CtaType = 'none' | 'page' | 'pdf';
 export type TrafficSource = 'line' | 'whatsapp' | 'telegram' | 'facebook' | 'x' | 'direct';
 export type SupportedLocale = 'ar' | 'en' | 'th';
@@ -31,12 +31,14 @@ export const LINK_CONSTRAINTS = {
   GDRIVE_ID_MAX: 128,
   MAX_ATTACHMENTS: 10,
   ATTACHMENT_LABEL_MAX: 100,
+  ATTACHMENT_TEXT_MAX: 1000,
 } as const;
 
 export interface MediaAttachment {
   type: AttachmentType;
   url: string;
   label: string;
+  text?: string;
 }
 
 export interface LinkLocaleText {

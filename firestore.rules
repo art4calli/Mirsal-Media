@@ -55,10 +55,15 @@ service cloud.firestore {
     function isValidAttachment(item) {
       return item is map
         && item.keys().hasAll(['type', 'url', 'label'])
-        && item.keys().hasOnly(['type', 'url', 'label'])
-        && item.type in ['image', 'video', 'audio']
-        && isValidUrl(item.url)
-        && item.label is string && item.label.size() <= 100;
+        && item.keys().hasOnly(['type', 'url', 'label', 'text'])
+        && item.type in ['image', 'video', 'audio', 'page', 'pdf', 'text']
+        && item.label is string && item.label.size() <= 100
+        && (!('text' in item) || (item.text is string && item.text.size() <= 1000))
+        && (
+          item.type == 'text'
+            ? (item.url is string && item.url.size() == 0 && (item.label.size() >= 1 || ('text' in item && item.text.size() >= 1)))
+            : isValidUrl(item.url)
+        );
     }
 
     function isNonNegInt(v) {
@@ -269,9 +274,37 @@ service cloud.firestore {
             isVerifiedUser()
             && existing().ownerId == request.auth.uid
             && incoming().updatedAt == request.time
-            && (!('viewsCount' in existing()) || incoming().viewsCount == existing().viewsCount)
-            && (!('clicksCount' in existing()) || incoming().clicksCount == existing().clicksCount)
-            && (!('sourceStats' in existing()) || incoming().sourceStats == existing().sourceStats)
+            && (
+              !('viewsCount' in existing())
+                ? incoming().viewsCount == 0
+                : incoming().viewsCount == existing().viewsCount
+            )
+            && (
+              !('clicksCount' in existing())
+                ? incoming().clicksCount == 0
+                : incoming().clicksCount == existing().clicksCount
+            )
+            && (
+              !('sourceStats' in existing())
+                ? incoming().sourceStats.line == 0
+                  && incoming().sourceStats.whatsapp == 0
+                  && incoming().sourceStats.telegram == 0
+                  && incoming().sourceStats.facebook == 0
+                  && incoming().sourceStats.x == 0
+                  && incoming().sourceStats.direct == 0
+                : (
+                  incoming().sourceStats == existing().sourceStats
+                  || (
+                    existing().sourceStats is map
+                    && (!('line' in existing().sourceStats) ? incoming().sourceStats.line == 0 : incoming().sourceStats.line == existing().sourceStats.line)
+                    && (!('whatsapp' in existing().sourceStats) ? incoming().sourceStats.whatsapp == 0 : incoming().sourceStats.whatsapp == existing().sourceStats.whatsapp)
+                    && (!('telegram' in existing().sourceStats) ? incoming().sourceStats.telegram == 0 : incoming().sourceStats.telegram == existing().sourceStats.telegram)
+                    && (!('facebook' in existing().sourceStats) ? incoming().sourceStats.facebook == 0 : incoming().sourceStats.facebook == existing().sourceStats.facebook)
+                    && (!('x' in existing().sourceStats) ? incoming().sourceStats.x == 0 : incoming().sourceStats.x == existing().sourceStats.x)
+                    && (!('direct' in existing().sourceStats) ? incoming().sourceStats.direct == 0 : incoming().sourceStats.direct == existing().sourceStats.direct)
+                  )
+                )
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'mediaType', 'sourceType',
               'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',

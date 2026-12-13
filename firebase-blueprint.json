@@ -2,25 +2,31 @@
   "entities": {
     "MediaAttachment": {
       "title": "MediaAttachment",
-      "description": "Additional image, video, or audio item displayed on a topic watch page.",
+      "description": "Additional image, video, audio, external page link, PDF file link, or text block displayed on a topic watch page.",
       "type": "object",
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["image", "video", "audio"],
-          "description": "Attachment media kind"
+          "enum": ["image", "video", "audio", "page", "pdf", "text"],
+          "description": "Attachment media or content kind"
         },
         "url": {
           "type": "string",
-          "minLength": 8,
+          "minLength": 0,
           "maxLength": 2048,
-          "description": "Attachment media URL (direct, Google Drive, or YouTube)"
+          "description": "Attachment media, page, or PDF URL (empty for text blocks)"
         },
         "label": {
           "type": "string",
           "minLength": 0,
           "maxLength": 100,
-          "description": "Optional caption or title for this attachment"
+          "description": "Optional caption, button label, or text block title"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000,
+          "description": "Description body when attachment type is text"
         }
       },
       "required": ["type", "url", "label"]
