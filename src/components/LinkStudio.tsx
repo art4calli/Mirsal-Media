@@ -28,6 +28,7 @@ import { createMediaLink, resolveCtaType, updateMediaLink } from '../lib/linksSe
 import {
   AttachmentType,
   CtaType,
+  EMPTY_LINK_TRANSLATIONS,
   EMPTY_SOURCE_STATS,
   LINK_CONSTRAINTS,
   MediaAttachment,
@@ -283,6 +284,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       expiresAt: expiresAtMs,
       ctaUrl: effectiveCtaUrl,
       ctaType: effectiveCtaType,
+      translations: editingLink?.translations ?? EMPTY_LINK_TRANSLATIONS,
       viewsCount: editingLink?.viewsCount ?? 0,
       clicksCount: editingLink?.clicksCount ?? 0,
       sourceStats: editingLink?.sourceStats ?? { ...EMPTY_SOURCE_STATS },
@@ -339,6 +341,7 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
         expiresAt: expiresAtMs,
         ctaUrl: effectiveCtaUrl,
         ctaType: effectiveCtaType,
+        translations: editingLink?.translations ?? EMPTY_LINK_TRANSLATIONS,
       };
 
       if (editingLink) {
@@ -669,6 +672,9 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
               placeholder="وصف مختصر يظهر أسفل العنوان في بطاقة المعاينة..."
               className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/25 focus:border-teal-700 text-slate-900 placeholder:text-slate-400 resize-y"
             />
+            <p className="text-[11px] text-slate-500">
+              عند حفظ الرابط، ينتقل العنوان والوصف تلقائياً إلى تبويب «الإعدادات ← ترجمة ← نصوص متغيرة» لترجمته للإنجليزية والتايلاندية.
+            </p>
           </div>
 
           {/* Optional External Page / PDF Button for Video/Image/GIF */}

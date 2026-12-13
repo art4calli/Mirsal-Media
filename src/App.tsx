@@ -1,20 +1,23 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, User } from 'firebase/auth';
+import { onAuthStateChanged, reauthenticateWithPopup, User } from 'firebase/auth';
 import {
   ArrowRight,
+  Check,
   Home,
   Loader2,
   Lock,
   LogIn,
   LogOut,
+  Mail,
   ShieldAlert,
 } from 'lucide-react';
-import { auth, logOut, signInWithGoogle } from './firebase';
+import { auth, googleProvider, logOut, signInWithGoogle } from './firebase';
 import { getLocaleMeta, tText } from './lib/i18n';
 import {
   deleteMediaLink,
   listUserLinks,
   toggleLinkVisibility,
+  updateLinkTranslations,
 } from './lib/linksService';
 import {
   DEFAULT_SITE_SETTINGS,
@@ -65,10 +68,14 @@ function AppContent() {
   const [accessDeniedEmail, setAccessDeniedEmail] = useState<string | null>(null);
   const [secondStepVerified, setSecondStepVerified] = useState(false);
 
-  // Step-2 Verification inputs
+  // Step-2 Verification inputs & recovery state
   const [verifyName, setVerifyName] = useState('');
   const [verifyCode, setVerifyCode] = useState('');
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [recoveryLoading, setRecoveryLoading] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
+  const [reauthResetMode, setReauthResetMode] = useState(false);
+  const [resetNewCode, setResetNewCode] = useState('');
 
   const [locale, setLocale] = useState<SupportedLocale>(getInitialLocale);
   const [activeTab, setActiveTab] = useState<DashboardTab>('create');
@@ -263,6 +270,87 @@ function AppContent() {
     }
     setSecondStepVerified(true);
     setVerifyCode('');
+    setRecoveryNotice(null);
+    setReauthResetMode(false);
+  };
+
+  const handleForgotAccess = async () => {
+    if (!user || !accessControl) return;
+    setVerifyError(null);
+    setRecoveryNotice(null);
+    setRecoveryLoading(true);
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/recover-access', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      });
+      const data = (await resp.json()) as {
+        emailSent?: boolean;
+        email?: string;
+        error?: string;
+      };
+      if (!resp.ok) {
+        throw new Error(data.error || 'تعذر تنفيذ طلب الاستعادة.');
+      }
+
+      if (data.emailSent) {
+        const refreshed = await getOrBootstrapAccessControl(user);
+        if (refreshed.authorized && refreshed.access) {
+          setAccessControl(refreshed.access);
+        }
+        setRecoveryNotice(
+          `تم إرسال اسم الدخول ورقم دخول مؤقت جديد إلى بريدك الإلكتروني (${data.email || user.email}). راجع البريد ثم أدخلهما للدخول.`,
+        );
+      } else {
+        await reauthenticateWithPopup(user, googleProvider);
+        setReauthResetMode(true);
+        setRecoveryNotice(
+          `تم التحقق من حساب Google بنجاح. اسم الدخول المسجل هو: «${accessControl.operatorName}» — يمكنك الآن تعيين رقم دخول جديد.`,
+        );
+      }
+    } catch (err) {
+      setVerifyError(
+        err instanceof Error ? err.message : 'تعذر استعادة بيانات الدخول حالياً.',
+      );
+    } finally {
+      setRecoveryLoading(false);
+    }
+  };
+
+  const handleCompleteRecoveryReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !accessControl) return;
+    const cleanCode = resetNewCode.trim();
+    if (cleanCode.length < 3) {
+      setVerifyError('يرجى إدخال رقم دخول جديد (3 خانات على الأقل).');
+      return;
+    }
+    setRecoveryLoading(true);
+    setVerifyError(null);
+    try {
+      const newHash = await hashAccessCode(cleanCode);
+      const saved = await saveAccessControl(user.email || '', {
+        ...accessControl,
+        operatorCodeHash: newHash,
+        requireSecondStep: true,
+      });
+      setAccessControl(saved);
+      try {
+        window.sessionStorage.setItem(`mirsal_pin_ok_${user.uid}`, '1');
+      } catch {
+        // Ignore
+      }
+      setResetNewCode('');
+      setReauthResetMode(false);
+      setRecoveryNotice(null);
+      setSecondStepVerified(true);
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : 'تعذر حفظ رقم الدخول الجديد.');
+    } finally {
+      setRecoveryLoading(false);
+    }
   };
 
   const navigateToHome = () => {
@@ -509,6 +597,13 @@ function AppContent() {
               />
             </div>
 
+            {recoveryNotice && (
+              <div className="p-3 bg-teal-50 border border-teal-200 rounded-lg text-xs text-teal-900 flex items-start gap-2 leading-relaxed">
+                <Check className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                <span>{recoveryNotice}</span>
+              </div>
+            )}
+
             {verifyError && (
               <p role="alert" className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5">
                 {verifyError}
@@ -522,6 +617,52 @@ function AppContent() {
               {tr('secondStepSubmitBtn')}
             </button>
           </form>
+
+          {reauthResetMode ? (
+            <form
+              onSubmit={handleCompleteRecoveryReset}
+              className="border-t border-slate-200 pt-4 space-y-3"
+            >
+              <div className="text-xs text-slate-700">
+                اسم الدخول الحالي:{' '}
+                <strong className="text-slate-900">{accessControl.operatorName}</strong>
+              </div>
+              <input
+                type="password"
+                dir="ltr"
+                required
+                minLength={3}
+                maxLength={32}
+                value={resetNewCode}
+                onChange={(e) => setResetNewCode(e.target.value)}
+                placeholder="أدخل رقم الدخول الجديد..."
+                className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700 font-mono"
+              />
+              <button
+                type="submit"
+                disabled={recoveryLoading}
+                className="w-full py-2 px-4 text-xs font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-lg transition-colors cursor-pointer"
+              >
+                {recoveryLoading ? 'جاري الحفظ...' : 'حفظ الرقم الجديد والدخول للوحة التحكم'}
+              </button>
+            </form>
+          ) : (
+            <div className="border-t border-slate-100 pt-3 text-center">
+              <button
+                type="button"
+                disabled={recoveryLoading}
+                onClick={handleForgotAccess}
+                className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-teal-700 hover:text-teal-900 underline cursor-pointer disabled:opacity-60"
+              >
+                {recoveryLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Mail className="w-3.5 h-3.5" />
+                )}
+                <span>{tr('forgotAccessLink')}</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -733,6 +874,10 @@ function AppContent() {
             onSaveAccessControl={async (next) => {
               const saved = await saveAccessControl(user.email || '', next);
               setAccessControl(saved);
+            }}
+            onSaveLinkTranslations={async (item, nextTitle, nextDesc, nextTr) => {
+              const updated = await updateLinkTranslations(item, nextTitle, nextDesc, nextTr);
+              setLinks((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
             }}
           />
         )}

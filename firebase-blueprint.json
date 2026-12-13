@@ -138,6 +138,10 @@
           "enum": ["none", "page", "pdf"],
           "description": "Action button style for ctaUrl or targetUrl"
         },
+        "translations": {
+          "type": "object",
+          "description": "Optional English and Thai translations for dynamic link title and description"
+        },
         "viewsCount": {
           "type": "integer",
           "description": "Total recorded public page views"
@@ -179,6 +183,7 @@
         "expiresAt",
         "ctaUrl",
         "ctaType",
+        "translations",
         "viewsCount",
         "clicksCount",
         "sourceStats",
@@ -188,7 +193,7 @@
     },
     "SiteSettings": {
       "title": "SiteSettings",
-      "description": "Public brand identity, social channels footer, pixel IDs, and trilingual translations.",
+      "description": "Public brand identity, social channels footer with custom icons & fallback URLs, pixel IDs, and trilingual translations.",
       "type": "object",
       "properties": {
         "brandTitle": {
@@ -225,7 +230,11 @@
         },
         "channels": {
           "type": "object",
-          "description": "Direct contact channel URLs displayed as icons in watch page footer"
+          "description": "Legacy direct contact channel URLs map"
+        },
+        "channelItems": {
+          "type": "array",
+          "description": "Ordered list of up to 20 contact channels with brand/custom icon and fallback webpage URL"
         },
         "translations": {
           "type": "object",
@@ -244,6 +253,7 @@
         "metaPixelId",
         "tiktokPixelId",
         "channels",
+        "channelItems",
         "translations",
         "updatedAt"
       ]

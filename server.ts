@@ -4,6 +4,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
+import { createHash, randomInt } from 'crypto';
 import { fileURLToPath } from 'url';
 
 dotenv.config();
@@ -375,6 +376,164 @@ async function startServer() {
       res.status(500).json({
         error: 'تعذر إتمام الترجمة التلقائية حالياً. يرجى المحاولة مجدداً أو التعديل يدوياً.',
       });
+    }
+  });
+
+  app.post('/api/recover-access', async (req: Request, res: Response) => {
+    if (!firebaseCfg || !firebaseCfg.projectId || !firebaseCfg.apiKey) {
+      res.status(500).json({ error: 'إعدادات Firebase غير متوفرة على الخادم.' });
+      return;
+    }
+
+    try {
+      const body = req.body as { idToken?: unknown };
+      const idToken = typeof body?.idToken === 'string' ? body.idToken.trim() : '';
+      if (!idToken || idToken.length > 8192) {
+        res.status(401).json({ error: 'يرجى تسجيل الدخول بحساب Google أولاً.' });
+        return;
+      }
+
+      const verifyResp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseCfg.apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        },
+      );
+      if (!verifyResp.ok) {
+        res.status(401).json({ error: 'جلسة Google غير صالحة أو منتهية الصلاحية.' });
+        return;
+      }
+
+      const verifyJson = (await verifyResp.json()) as {
+        users?: Array<{ email?: string; emailVerified?: boolean }>;
+      };
+      const account = verifyJson.users?.[0];
+      const email = (account?.email || '').trim().toLowerCase();
+      if (!email || !account?.emailVerified) {
+        res.status(403).json({ error: 'يجب أن يكون البريد الإلكتروني موثقاً في Google.' });
+        return;
+      }
+
+      const accessUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseCfg.projectId,
+      )}/databases/${encodeURIComponent(firebaseCfg.firestoreDatabaseId)}/documents/settings/access`;
+      const accessResp = await fetch(accessUrl, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!accessResp.ok) {
+        res.status(403).json({ error: 'هذا البريد غير مدرج في قائمة البريد المعتمد.' });
+        return;
+      }
+
+      const accessDoc = (await accessResp.json()) as {
+        fields?: {
+          operatorName?: { stringValue?: string };
+          operatorCodeHash?: { stringValue?: string };
+          allowedEmails?: { arrayValue?: { values?: Array<{ stringValue?: string }> } };
+        };
+      };
+
+      const allowedList =
+        accessDoc.fields?.allowedEmails?.arrayValue?.values
+          ?.map((v) => (v.stringValue || '').trim().toLowerCase())
+          .filter(Boolean) ?? [];
+      if (!allowedList.includes(email)) {
+        res.status(403).json({ error: 'البريد غير مصرح له باستعادة بيانات الدخول.' });
+        return;
+      }
+
+      const resendKey = process.env.RESEND_API_KEY?.trim();
+      if (!resendKey) {
+        res.status(200).json({
+          emailSent: false,
+          reason: 'email_not_configured',
+          email,
+        });
+        return;
+      }
+
+      const operatorName = accessDoc.fields?.operatorName?.stringValue || 'المشرف';
+      const oldHash = accessDoc.fields?.operatorCodeHash?.stringValue || '';
+      const newCode = String(randomInt(100000, 1000000));
+      const newHash = createHash('sha256').update(newCode).digest('hex');
+
+      const docName = `projects/${firebaseCfg.projectId}/databases/${firebaseCfg.firestoreDatabaseId}/documents/settings/access`;
+      const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        firebaseCfg.projectId,
+      )}/databases/${encodeURIComponent(firebaseCfg.firestoreDatabaseId)}/documents:commit`;
+
+      const commitHash = async (hashValue: string) =>
+        fetch(commitUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            writes: [
+              {
+                update: {
+                  name: docName,
+                  fields: {
+                    operatorCodeHash: { stringValue: hashValue },
+                    requireSecondStep: { booleanValue: true },
+                  },
+                },
+                updateMask: {
+                  fieldPaths: ['operatorCodeHash', 'requireSecondStep'],
+                },
+                updateTransforms: [
+                  {
+                    fieldPath: 'updatedAt',
+                    setToServerValue: 'REQUEST_TIME',
+                  },
+                ],
+              },
+            ],
+          }),
+        });
+
+      const patchResp = await commitHash(newHash);
+      if (!patchResp.ok) {
+        res.status(500).json({ error: 'تعذر تحديث رمز الدخول المؤقت في قاعدة البيانات.' });
+        return;
+      }
+
+      const fromAddress =
+        process.env.RESEND_FROM_EMAIL?.trim() || 'Mirsal Security <onboarding@resend.dev>';
+      const emailResp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${resendKey}`,
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [email],
+          subject: 'استعادة اسم الدخول والرقم السري — لوحة التحكم',
+          text: `مرحباً ${operatorName},\n\nبيانات الدخول المؤقتة الخاصة بك:\nالاسم: ${operatorName}\nرقم الدخول الجديد: ${newCode}`,
+          html: `<div dir="rtl" style="font-family:sans-serif;line-height:1.8;color:#0f172a">
+            <h2 style="margin:0 0 12px">استعادة بيانات الدخول</h2>
+            <p><strong>الاسم:</strong> ${escapeHtmlAttr(operatorName)}</p>
+            <p><strong>رقم الدخول الجديد:</strong> <span dir="ltr" style="font-family:monospace;font-size:18px;font-weight:bold">${escapeHtmlAttr(newCode)}</span></p>
+          </div>`,
+        }),
+      });
+
+      if (!emailResp.ok) {
+        if (oldHash) await commitHash(oldHash);
+        res.status(502).json({
+          error: 'تعذر إرسال رسالة البريد الإلكتروني حالياً. يمكنك استخدام التحقق عبر Google لإعادة التعيين.',
+        });
+        return;
+      }
+
+      res.json({ emailSent: true, email });
+    } catch (err) {
+      console.error('Server /api/recover-access error:', err);
+      res.status(500).json({ error: 'حدث خطأ أثناء معالجة طلب الاستعادة.' });
     }
   });
 

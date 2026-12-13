@@ -2,15 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Check,
-  Globe,
   Languages,
   Loader2,
-  MessageCircle,
-  Phone,
   Plus,
   RotateCcw,
   Save,
-  Send,
   Shield,
   Sparkles,
   Trash2,
@@ -19,10 +15,13 @@ import { DEFAULT_TRANSLATIONS, TRANSLATION_CATALOG } from '../lib/i18n';
 import { hashAccessCode, normalizeLogoUrl } from '../lib/settingsService';
 import {
   AccessControl,
+  ChannelIconType,
+  ChannelItem,
+  LinkTranslations,
   MediaLink,
   SiteSettings,
-  SocialChannels,
 } from '../types/mediaLink';
+import { CHANNEL_ICON_OPTIONS, ChannelBrandIcon } from './BrandIcons';
 
 interface SettingsPageProps {
   currentEmail: string;
@@ -31,9 +30,26 @@ interface SettingsPageProps {
   links: MediaLink[];
   onSaveSiteSettings: (next: SiteSettings) => Promise<void>;
   onSaveAccessControl: (next: AccessControl) => Promise<void>;
+  onSaveLinkTranslations: (
+    item: MediaLink,
+    nextArTitle: string,
+    nextArDescription: string,
+    nextTranslations: LinkTranslations,
+  ) => Promise<void>;
 }
 
 type SettingsSubTab = 'brand' | 'access' | 'channels' | 'analytics' | 'translation';
+type TranslationSubTab = 'static' | 'dynamic';
+
+interface DynamicDraftEntry {
+  arTitle: string;
+  arDesc: string;
+  enTitle: string;
+  enDesc: string;
+  thTitle: string;
+  thDesc: string;
+  dirty: boolean;
+}
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   currentEmail,
@@ -42,8 +58,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   links,
   onSaveSiteSettings,
   onSaveAccessControl,
+  onSaveLinkTranslations,
 }) => {
   const [subTab, setSubTab] = useState<SettingsSubTab>('brand');
+  const [translationSubTab, setTranslationSubTab] = useState<TranslationSubTab>('static');
 
   // Brand & Pixel & Channels state
   const [brandTitle, setBrandTitle] = useState(siteSettings.brandTitle);
@@ -51,8 +69,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [logoUrl, setLogoUrl] = useState(siteSettings.logoUrl);
   const [metaPixelId, setMetaPixelId] = useState(siteSettings.metaPixelId);
   const [tiktokPixelId, setTiktokPixelId] = useState(siteSettings.tiktokPixelId);
-  const [channels, setChannels] = useState<SocialChannels>(siteSettings.channels);
+  const [channelItems, setChannelItems] = useState<ChannelItem[]>(siteSettings.channelItems);
   const [translations, setTranslations] = useState(siteSettings.translations);
+
+  // Dynamic link translations state (keyed by link.id)
+  const [dynamicDrafts, setDynamicDrafts] = useState<Record<string, DynamicDraftEntry>>({});
+  const [translatingLinkId, setTranslatingLinkId] = useState<string | null>(null);
+  const [translatingAllDynamic, setTranslatingAllDynamic] = useState(false);
+  const [savingDynamicId, setSavingDynamicId] = useState<string | null>(null);
+  const [savingAllDynamic, setSavingAllDynamic] = useState(false);
 
   // Access control state
   const [operatorName, setOperatorName] = useState(accessControl.operatorName);
@@ -75,7 +100,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setLogoUrl(siteSettings.logoUrl);
     setMetaPixelId(siteSettings.metaPixelId);
     setTiktokPixelId(siteSettings.tiktokPixelId);
-    setChannels(siteSettings.channels);
+    setChannelItems(siteSettings.channelItems);
     setTranslations(siteSettings.translations);
   }, [siteSettings]);
 
@@ -84,6 +109,30 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setRequireSecondStep(accessControl.requireSecondStep);
     setAllowedEmails(accessControl.allowedEmails);
   }, [accessControl]);
+
+  // Synchronize newly created/updated links into dynamic translation drafts automatically
+  useEffect(() => {
+    setDynamicDrafts((prev) => {
+      const next: Record<string, DynamicDraftEntry> = {};
+      for (const item of links) {
+        const existing = prev[item.id];
+        if (existing && existing.dirty) {
+          next[item.id] = existing;
+        } else {
+          next[item.id] = {
+            arTitle: item.title,
+            arDesc: item.description,
+            enTitle: item.translations?.en?.title || '',
+            enDesc: item.translations?.en?.description || '',
+            thTitle: item.translations?.th?.title || '',
+            thDesc: item.translations?.th?.description || '',
+            dirty: false,
+          };
+        }
+      }
+      return next;
+    });
+  }, [links]);
 
   const analyticsSummary = useMemo(() => {
     let totalViews = 0;
@@ -120,7 +169,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         logoUrl,
         metaPixelId,
         tiktokPixelId,
-        channels,
+        channels: siteSettings.channels,
+        channelItems,
         translations,
       });
       setStatusMessage('تم حفظ إعدادات الصفحة بنجاح.');
@@ -129,6 +179,32 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     } finally {
       setSavingSite(false);
     }
+  };
+
+  const handleAddChannel = () => {
+    if (channelItems.length >= 20) return;
+    const uniqueSuffix = Date.now().toString(36).slice(-5);
+    setChannelItems((prev) => [
+      ...prev,
+      {
+        id: `ch_${uniqueSuffix}`,
+        name: 'YouTube',
+        iconType: 'youtube',
+        iconUrl: '',
+        url: '',
+        fallbackUrl: '',
+      },
+    ]);
+  };
+
+  const handleUpdateChannel = (index: number, patch: Partial<ChannelItem>) => {
+    setChannelItems((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)),
+    );
+  };
+
+  const handleRemoveChannel = (index: number) => {
+    setChannelItems((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const handleAddAllowedEmail = () => {
@@ -188,7 +264,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }));
   };
 
-  const runAutoTranslate = async (items: Array<{ key: string; ar: string }>) => {
+  const callTranslateApi = async (
+    items: Array<{ key: string; ar: string }>,
+  ): Promise<Array<{ key: string; en: string; th: string }>> => {
     const resp = await fetch('/api/translate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -201,17 +279,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     if (!resp.ok) {
       throw new Error(data.error || 'تعذر الاتصال بخدمة الترجمة التلقائية.');
     }
-    if (!Array.isArray(data.translations)) return;
-
-    setTranslations((prev) => {
-      const nextEn = { ...prev.en };
-      const nextTh = { ...prev.th };
-      for (const row of data.translations || []) {
-        if (row.key && row.en) nextEn[row.key] = row.en;
-        if (row.key && row.th) nextTh[row.key] = row.th;
-      }
-      return { ...prev, en: nextEn, th: nextTh };
-    });
+    return Array.isArray(data.translations) ? data.translations : [];
   };
 
   const handleTranslateRow = async (key: string) => {
@@ -221,7 +289,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      await runAutoTranslate([{ key, ar: arText }]);
+      const rows = await callTranslateApi([{ key, ar: arText }]);
+      setTranslations((prev) => {
+        const nextEn = { ...prev.en };
+        const nextTh = { ...prev.th };
+        for (const row of rows) {
+          if (row.key && row.en) nextEn[row.key] = row.en;
+          if (row.key && row.th) nextTh[row.key] = row.th;
+        }
+        return { ...prev, en: nextEn, th: nextTh };
+      });
       setStatusMessage('تمت ترجمة النص تلقائياً — اضغط «حفظ الترجمات» لاعتمادها.');
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'تعذر ترجمة النص.');
@@ -239,12 +316,197 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         key: entry.key,
         ar: (translations.ar[entry.key] || DEFAULT_TRANSLATIONS.ar[entry.key] || '').trim(),
       })).filter((x) => x.ar.length > 0);
-      await runAutoTranslate(items);
+      const rows = await callTranslateApi(items);
+      setTranslations((prev) => {
+        const nextEn = { ...prev.en };
+        const nextTh = { ...prev.th };
+        for (const row of rows) {
+          if (row.key && row.en) nextEn[row.key] = row.en;
+          if (row.key && row.th) nextTh[row.key] = row.th;
+        }
+        return { ...prev, en: nextEn, th: nextTh };
+      });
       setStatusMessage('تمت ترجمة جميع النصوص تلقائياً — اضغط «حفظ الترجمات» للاعتماد.');
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'تعذرت الترجمة التلقائية.');
     } finally {
       setTranslatingAll(false);
+    }
+  };
+
+  // Dynamic Link Text Translation handlers
+  const updateDynamicField = (
+    linkId: string,
+    field: keyof Omit<DynamicDraftEntry, 'dirty'>,
+    value: string,
+  ) => {
+    setDynamicDrafts((prev) => {
+      const current = prev[linkId];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [linkId]: {
+          ...current,
+          [field]: value,
+          dirty: true,
+        },
+      };
+    });
+  };
+
+  const handleTranslateSingleLink = async (linkId: string) => {
+    const draft = dynamicDrafts[linkId];
+    if (!draft) return;
+    const payload: Array<{ key: string; ar: string }> = [];
+    if (draft.arTitle.trim()) payload.push({ key: `${linkId}__title`, ar: draft.arTitle.trim() });
+    if (draft.arDesc.trim()) payload.push({ key: `${linkId}__desc`, ar: draft.arDesc.trim() });
+    if (payload.length === 0) return;
+
+    setTranslatingLinkId(linkId);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const rows = await callTranslateApi(payload);
+      setDynamicDrafts((prev) => {
+        const cur = prev[linkId];
+        if (!cur) return prev;
+        let nextEnTitle = cur.enTitle;
+        let nextThTitle = cur.thTitle;
+        let nextEnDesc = cur.enDesc;
+        let nextThDesc = cur.thDesc;
+
+        for (const r of rows) {
+          if (r.key === `${linkId}__title`) {
+            if (r.en) nextEnTitle = r.en;
+            if (r.th) nextThTitle = r.th;
+          } else if (r.key === `${linkId}__desc`) {
+            if (r.en) nextEnDesc = r.en;
+            if (r.th) nextThDesc = r.th;
+          }
+        }
+        return {
+          ...prev,
+          [linkId]: {
+            ...cur,
+            enTitle: nextEnTitle,
+            enDesc: nextEnDesc,
+            thTitle: nextThTitle,
+            thDesc: nextThDesc,
+            dirty: true,
+          },
+        };
+      });
+      setStatusMessage('تمت ترجمة نصوص الرابط تلقائياً — اضغط «حفظ» لتثبيتها.');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'تعذر ترجمة نصوص الرابط.');
+    } finally {
+      setTranslatingLinkId(null);
+    }
+  };
+
+  const handleTranslateAllDynamic = async () => {
+    if (links.length === 0) return;
+    setTranslatingAllDynamic(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      const payload: Array<{ key: string; ar: string }> = [];
+      for (const link of links) {
+        const d = dynamicDrafts[link.id];
+        const title = (d?.arTitle ?? link.title).trim();
+        const desc = (d?.arDesc ?? link.description).trim();
+        if (title) payload.push({ key: `${link.id}__title`, ar: title });
+        if (desc) payload.push({ key: `${link.id}__desc`, ar: desc });
+      }
+
+      const allResults: Array<{ key: string; en: string; th: string }> = [];
+      for (let i = 0; i < payload.length; i += 50) {
+        const chunk = payload.slice(i, i + 50);
+        const rows = await callTranslateApi(chunk);
+        allResults.push(...rows);
+      }
+
+      const resultMap = new Map(allResults.map((r) => [r.key, r]));
+      setDynamicDrafts((prev) => {
+        const next = { ...prev };
+        for (const link of links) {
+          const cur = next[link.id];
+          if (!cur) continue;
+          const tRes = resultMap.get(`${link.id}__title`);
+          const dRes = resultMap.get(`${link.id}__desc`);
+          next[link.id] = {
+            ...cur,
+            enTitle: tRes?.en || cur.enTitle,
+            thTitle: tRes?.th || cur.thTitle,
+            enDesc: dRes?.en || cur.enDesc,
+            thDesc: dRes?.th || cur.thDesc,
+            dirty: true,
+          };
+        }
+        return next;
+      });
+      setStatusMessage('تمت ترجمة جميع النصوص المتغيرة تلقائياً — اضغط «حفظ الكل» للاعتماد.');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'تعذرت الترجمة التلقائية للنصوص المتغيرة.');
+    } finally {
+      setTranslatingAllDynamic(false);
+    }
+  };
+
+  const handleSaveSingleDynamic = async (item: MediaLink) => {
+    const draft = dynamicDrafts[item.id];
+    if (!draft) return;
+    setSavingDynamicId(item.id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await onSaveLinkTranslations(item, draft.arTitle, draft.arDesc, {
+        en: { title: draft.enTitle, description: draft.enDesc },
+        th: { title: draft.thTitle, description: draft.thDesc },
+      });
+      setDynamicDrafts((prev) => ({
+        ...prev,
+        [item.id]: { ...prev[item.id], dirty: false },
+      }));
+      setStatusMessage(`تم حفظ ترجمة «${draft.arTitle || item.title}» بنجاح.`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'تعذر حفظ ترجمة الرابط.');
+    } finally {
+      setSavingDynamicId(null);
+    }
+  };
+
+  const handleSaveAllDynamic = async () => {
+    const dirtyLinks = links.filter((item) => dynamicDrafts[item.id]?.dirty);
+    if (dirtyLinks.length === 0) {
+      setStatusMessage('لا توجد تعديلات جديدة لحفظها.');
+      return;
+    }
+    setSavingAllDynamic(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      for (const item of dirtyLinks) {
+        const draft = dynamicDrafts[item.id];
+        if (!draft) continue;
+        await onSaveLinkTranslations(item, draft.arTitle, draft.arDesc, {
+          en: { title: draft.enTitle, description: draft.enDesc },
+          th: { title: draft.thTitle, description: draft.thDesc },
+        });
+      }
+      setDynamicDrafts((prev) => {
+        const next = { ...prev };
+        for (const item of dirtyLinks) {
+          if (next[item.id]) next[item.id] = { ...next[item.id], dirty: false };
+        }
+        return next;
+      });
+      setStatusMessage(`تم حفظ ترجمات ${dirtyLinks.length} روابط بنجاح.`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'تعذر حفظ جميع الترجمات.');
+    } finally {
+      setSavingAllDynamic(false);
     }
   };
 
@@ -353,7 +615,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             />
           </div>
 
-          {/* Preview strip */}
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg flex items-center gap-3.5">
             {previewLogo ? (
               <img
@@ -396,7 +657,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <div className="flex items-start gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed">
             <Shield className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
             <span>
-              الحماية تعمل على مرحلتين: المرحلة الأولى عبر البريد المعتمد في Google Firebase، والمرحلة الثانية عبر الاسم ورقم الدخول. في الشريط العلوي يظهر الاسم فقط بدون الرقم.
+              الحماية تعمل على مرحلتين: المرحلة الأولى عبر البريد المعتمد في Google Firebase، والمرحلة الثانية عبر الاسم ورقم الدخول. في الشريط العلوي يظهر الاسم فقط بدون الرقم، ويمكنك استعادة الاسم والرقم عبر البريد في حال نسيانهما.
             </span>
           </div>
 
@@ -506,83 +767,138 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </form>
       )}
 
-      {/* 3. Social Contact Channels */}
+      {/* 3. Dynamic Social Contact Channels with True Brand Icons + Custom Icon URL + App Fallback */}
       {subTab === 'channels' && (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 max-w-3xl">
-          <p className="text-xs text-slate-600 leading-relaxed">
-            أدخل الروابط المباشرة لقنوات التواصل الخاصة بك (اترك الحقل فارغاً لإخفائه). ستظهر هذه القنوات في الشريط السفلي لصفحة الرابط كأيقونات أنيقة بدون نص.
-          </p>
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-slate-900">
+                قنوات التواصل السفلية ({channelItems.length}/20)
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                اختر أيقونة المنصة الصحيحة أو ضع رابط صورة أيقونة مخصصة، ثم أدخل رابط القناة. بالنسبة لـ LINE وواتساب وتيليغرام: سيحاول الزر فتح التطبيق مباشرة، وإذا لم يكن التطبيق مثبتاً يفتح الرابط الاحتياطي أو صفحة الشركة.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={channelItems.length >= 20}
+              onClick={handleAddChannel}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>إضافة قناة جديدة (مثل يوتيوب)</span>
+            </button>
+          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {(
-              [
-                {
-                  key: 'whatsapp',
-                  label: 'واتساب (WhatsApp)',
-                  placeholder: 'https://wa.me/966500000000 أو الرقم',
-                  icon: MessageCircle,
-                },
-                {
-                  key: 'line',
-                  label: 'لاين (LINE)',
-                  placeholder: 'https://line.me/ti/p/~yourid',
-                  icon: MessageCircle,
-                },
-                {
-                  key: 'telegram',
-                  label: 'تيليغرام (Telegram)',
-                  placeholder: 'https://t.me/username',
-                  icon: Send,
-                },
-                {
-                  key: 'instagram',
-                  label: 'إنستغرام (Instagram)',
-                  placeholder: 'https://instagram.com/username',
-                  icon: Globe,
-                },
-                {
-                  key: 'tiktok',
-                  label: 'تيك توك (TikTok)',
-                  placeholder: 'https://tiktok.com/@username',
-                  icon: Globe,
-                },
-                {
-                  key: 'facebook',
-                  label: 'فيسبوك (Facebook)',
-                  placeholder: 'https://facebook.com/page',
-                  icon: Globe,
-                },
-                {
-                  key: 'phone',
-                  label: 'اتصال هاتفي',
-                  placeholder: '+966500000000',
-                  icon: Phone,
-                },
-                {
-                  key: 'website',
-                  label: 'الموقع الإلكتروني',
-                  placeholder: 'https://your-website.com',
-                  icon: Globe,
-                },
-              ] as const
-            ).map(({ key, label, placeholder, icon: Icon }) => (
-              <div key={key} className="space-y-1.5">
-                <label className="flex items-center gap-1.5 text-xs font-medium text-slate-800">
-                  <Icon className="w-3.5 h-3.5 text-teal-700" />
-                  <span>{label}</span>
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={channels[key]}
-                  onChange={(e) =>
-                    setChannels((prev) => ({ ...prev, [key]: e.target.value }))
-                  }
-                  placeholder={placeholder}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700 font-mono"
-                />
-              </div>
-            ))}
+          <div className="space-y-3">
+            {channelItems.map((ch, idx) => {
+              const preset = CHANNEL_ICON_OPTIONS.find((o) => o.value === ch.iconType);
+              return (
+                <div
+                  key={ch.id}
+                  className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-slate-900 text-white flex items-center justify-center shrink-0 border border-slate-700">
+                        <ChannelBrandIcon
+                          iconType={ch.iconType}
+                          iconUrl={normalizeLogoUrl(ch.iconUrl)}
+                          alt={ch.name}
+                          className="w-5 h-5"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={ch.iconType}
+                          onChange={(e) => {
+                            const nextType = e.target.value as ChannelIconType;
+                            const nextOpt = CHANNEL_ICON_OPTIONS.find(
+                              (o) => o.value === nextType,
+                            );
+                            handleUpdateChannel(idx, {
+                              iconType: nextType,
+                              name: ch.name || nextOpt?.defaultName || '',
+                            });
+                          }}
+                          className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                        >
+                          {CHANNEL_ICON_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        <input
+                          type="text"
+                          maxLength={50}
+                          value={ch.name}
+                          onChange={(e) => handleUpdateChannel(idx, { name: e.target.value })}
+                          placeholder="اسم القناة (مثل LINE أو YouTube)"
+                          className="w-40 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveChannel(idx)}
+                      title="حذف القناة"
+                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="space-y-1">
+                      <span className="block text-[11px] text-slate-600">
+                        الرابط المباشر (أو معرف لاين / رقم واتساب)
+                      </span>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={ch.url}
+                        onChange={(e) => handleUpdateChannel(idx, { url: e.target.value })}
+                        placeholder={preset?.placeholder || 'https://...'}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 font-mono"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="block text-[11px] text-slate-600">
+                        رابط أيقونة مخصصة (اختياري — PNG/SVG أو Drive)
+                      </span>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={ch.iconUrl}
+                        onChange={(e) => handleUpdateChannel(idx, { iconUrl: e.target.value })}
+                        placeholder="اتركه فارغاً لاستخدام أيقونة المنصة"
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 font-mono"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="block text-[11px] text-slate-600">
+                        صفحة الويب الاحتياطية للشركة (عند عدم توفر التطبيق)
+                      </span>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={ch.fallbackUrl}
+                        onChange={(e) =>
+                          handleUpdateChannel(idx, { fallbackUrl: e.target.value })
+                        }
+                        placeholder="https://your-company.com"
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700 font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           <button
@@ -600,7 +916,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {/* 4. Analytics & Pixels */}
       {subTab === 'analytics' && (
         <div className="space-y-6">
-          {/* KPI Row */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
               <span className="text-xs text-slate-500">إجمالي المشاهدات</span>
@@ -627,7 +942,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Source Breakdown */}
             <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
               <div className="flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-teal-700" />
@@ -670,7 +984,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
             </div>
 
-            {/* Meta & TikTok Pixel Configuration */}
             <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
               <h3 className="text-sm font-bold text-slate-900">
                 ربط بيكسل الإعلانات (Meta & TikTok Pixel)
@@ -725,7 +1038,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           </div>
 
-          {/* Top Links Table */}
           {analyticsSummary.topLinks.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-100">
@@ -770,122 +1082,368 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       )}
 
-      {/* 5. Translations Tab */}
+      {/* 5. Translations Tab (Static System Texts + Dynamic Link Texts) */}
       {subTab === 'translation' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Languages className="w-4 h-4 text-teal-700" />
-                <h3 className="text-sm font-bold text-slate-900">
-                  محرر الترجمة (العربية · الإنجليزية · التايلاندية)
-                </h3>
-              </div>
-              <p className="text-xs text-slate-500">
-                يمكنك تعديل النصوص العربية والإنجليزية والتايلاندية يدوياً أو استخدام الترجمة التلقائية لكل نص أو للكل دفعة واحدة.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="space-y-4">
+          {/* Sub-Tabs inside Translation */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
               <button
                 type="button"
-                disabled={translatingAll}
-                onClick={handleTranslateAll}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                onClick={() => setTranslationSubTab('static')}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  translationSubTab === 'static'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                {translatingAll ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
-                )}
-                <span>ترجمة الكل تلقائياً</span>
+                نصوص النظام الثابتة ({TRANSLATION_CATALOG.length})
               </button>
-
               <button
                 type="button"
-                onClick={() =>
-                  setTranslations({
-                    ar: { ...DEFAULT_TRANSLATIONS.ar },
-                    en: { ...DEFAULT_TRANSLATIONS.en },
-                    th: { ...DEFAULT_TRANSLATIONS.th },
-                  })
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                onClick={() => setTranslationSubTab('dynamic')}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  translationSubTab === 'dynamic'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>الافتراضي</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={savingSite}
-                onClick={handleSaveSite}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-              >
-                {savingSite ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                <span>حفظ الترجمات</span>
+                نصوص متغيرة — الروابط والعروض ({links.length})
               </button>
             </div>
           </div>
 
-          <div className="divide-y divide-slate-100">
-            {TRANSLATION_CATALOG.map((entry) => (
-              <div
-                key={entry.key}
-                className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 items-end"
-              >
-                <div className="lg:col-span-3 space-y-1">
-                  <span className="block text-[11px] text-slate-500">{entry.labelAr}</span>
-                  <input
-                    type="text"
-                    dir="rtl"
-                    value={translations.ar[entry.key] ?? DEFAULT_TRANSLATIONS.ar[entry.key]}
-                    onChange={(e) => updateTranslationField('ar', entry.key, e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
-                  />
+          {translationSubTab === 'static' ? (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Languages className="w-4 h-4 text-teal-700" />
+                    <h3 className="text-sm font-bold text-slate-900">
+                      محرر نصوص النظام الثابتة (العربية · الإنجليزية · التايلاندية)
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    تعديل نصوص الواجهة والأزرار وصفحة الرابط أو استخدام الترجمة التلقائية لكل نص أو للكل دفعة واحدة.
+                  </p>
                 </div>
 
-                <div className="lg:col-span-4 space-y-1">
-                  <span className="block text-[11px] text-slate-500">English</span>
-                  <input
-                    type="text"
-                    dir="ltr"
-                    value={translations.en[entry.key] ?? DEFAULT_TRANSLATIONS.en[entry.key]}
-                    onChange={(e) => updateTranslationField('en', entry.key, e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
-                  />
-                </div>
-
-                <div className="lg:col-span-4 space-y-1">
-                  <span className="block text-[11px] text-slate-500">ไทย (Thai)</span>
-                  <input
-                    type="text"
-                    dir="ltr"
-                    value={translations.th[entry.key] ?? DEFAULT_TRANSLATIONS.th[entry.key]}
-                    onChange={(e) => updateTranslationField('th', entry.key, e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
-                  />
-                </div>
-
-                <div className="lg:col-span-1 flex justify-end">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    disabled={translatingKey === entry.key || translatingAll}
-                    onClick={() => handleTranslateRow(entry.key)}
-                    title="ترجمة هذا النص تلقائياً"
-                    className="w-full lg:w-auto inline-flex items-center justify-center gap-1 px-2.5 py-2 text-[11px] font-medium bg-slate-100 hover:bg-teal-50 hover:text-teal-800 text-slate-700 rounded-md transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                    disabled={translatingAll}
+                    onClick={handleTranslateAll}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                   >
-                    {translatingKey === entry.key ? (
+                    {translatingAll ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    <span className="lg:hidden">ترجمة تلقائية</span>
+                    <span>ترجمة الكل تلقائياً</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTranslations({
+                        ar: { ...DEFAULT_TRANSLATIONS.ar },
+                        en: { ...DEFAULT_TRANSLATIONS.en },
+                        th: { ...DEFAULT_TRANSLATIONS.th },
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>الافتراضي</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={savingSite}
+                    onClick={handleSaveSite}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    {savingSite ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                    <span>حفظ الترجمات</span>
                   </button>
                 </div>
               </div>
-            ))}
-          </div>
+
+              <div className="divide-y divide-slate-100">
+                {TRANSLATION_CATALOG.map((entry) => (
+                  <div
+                    key={entry.key}
+                    className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 items-end"
+                  >
+                    <div className="lg:col-span-3 space-y-1">
+                      <span className="block text-[11px] text-slate-500">{entry.labelAr}</span>
+                      <input
+                        type="text"
+                        dir="rtl"
+                        value={translations.ar[entry.key] ?? DEFAULT_TRANSLATIONS.ar[entry.key]}
+                        onChange={(e) => updateTranslationField('ar', entry.key, e.target.value)}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                      />
+                    </div>
+
+                    <div className="lg:col-span-4 space-y-1">
+                      <span className="block text-[11px] text-slate-500">English</span>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={translations.en[entry.key] ?? DEFAULT_TRANSLATIONS.en[entry.key]}
+                        onChange={(e) => updateTranslationField('en', entry.key, e.target.value)}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                      />
+                    </div>
+
+                    <div className="lg:col-span-4 space-y-1">
+                      <span className="block text-[11px] text-slate-500">ไทย (Thai)</span>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={translations.th[entry.key] ?? DEFAULT_TRANSLATIONS.th[entry.key]}
+                        onChange={(e) => updateTranslationField('th', entry.key, e.target.value)}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                      />
+                    </div>
+
+                    <div className="lg:col-span-1 flex justify-end">
+                      <button
+                        type="button"
+                        disabled={translatingKey === entry.key || translatingAll}
+                        onClick={() => handleTranslateRow(entry.key)}
+                        title="ترجمة هذا النص تلقائياً"
+                        className="w-full lg:w-auto inline-flex items-center justify-center gap-1 px-2.5 py-2 text-[11px] font-medium bg-slate-100 hover:bg-teal-50 hover:text-teal-800 text-slate-700 rounded-md transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      >
+                        {translatingKey === entry.key ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        <span className="lg:hidden">ترجمة تلقائية</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Languages className="w-4 h-4 text-teal-700" />
+                    <h3 className="text-sm font-bold text-slate-900">
+                      نصوص متغيرة (عناوين وأوصاف الروابط من إنشاء رابط)
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    أي موضوع أو وصف جديد تضيفه في تبويب «إنشاء رابط» يظهر هنا مباشرة لتتمكن من ترجمته تلقائياً أو يدوياً للإنجليزية والتايلاندية.
+                  </p>
+                </div>
+
+                {links.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={translatingAllDynamic}
+                      onClick={handleTranslateAllDynamic}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      {translatingAllDynamic ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      <span>ترجمة كل الروابط تلقائياً</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={savingAllDynamic}
+                      onClick={handleSaveAllDynamic}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      {savingAllDynamic ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      <span>حفظ الكل</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {links.length === 0 ? (
+                <div className="p-10 text-center text-xs text-slate-500">
+                  لا توجد روابط مضافة بعد. أنشئ أول رابط في تبويب «إنشاء رابط» وسيظهر نصه هنا تلقائياً.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200">
+                  {links.map((item) => {
+                    const draft = dynamicDrafts[item.id] || {
+                      arTitle: item.title,
+                      arDesc: item.description,
+                      enTitle: item.translations?.en?.title || '',
+                      enDesc: item.translations?.en?.description || '',
+                      thTitle: item.translations?.th?.title || '',
+                      thDesc: item.translations?.th?.description || '',
+                      dirty: false,
+                    };
+                    const isTranslating = translatingLinkId === item.id || translatingAllDynamic;
+                    const isSaving = savingDynamicId === item.id || savingAllDynamic;
+
+                    return (
+                      <div key={item.id} className="p-5 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-xs text-slate-500 font-mono">
+                            /v/{item.id}
+                            {draft.dirty && (
+                              <span className="mr-2 font-sans text-amber-700 font-medium">
+                                · غير محفوظ
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isTranslating}
+                              onClick={() => handleTranslateSingleLink(item.id)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-teal-50 hover:text-teal-800 text-slate-700 rounded-md transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {translatingLinkId === item.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="w-3.5 h-3.5" />
+                              )}
+                              <span>ترجمة تلقائية</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => handleSaveSingleDynamic(item)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white rounded-md transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {savingDynamicId === item.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Save className="w-3.5 h-3.5" />
+                              )}
+                              <span>حفظ</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Title 3 languages */}
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                          <div className="space-y-1">
+                            <span className="block text-[11px] text-slate-500">
+                              الموضوع — العربية (الأساسي)
+                            </span>
+                            <input
+                              type="text"
+                              dir="rtl"
+                              maxLength={140}
+                              value={draft.arTitle}
+                              onChange={(e) =>
+                                updateDynamicField(item.id, 'arTitle', e.target.value)
+                              }
+                              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <span className="block text-[11px] text-slate-500">Title (English)</span>
+                            <input
+                              type="text"
+                              dir="ltr"
+                              maxLength={140}
+                              value={draft.enTitle}
+                              onChange={(e) =>
+                                updateDynamicField(item.id, 'enTitle', e.target.value)
+                              }
+                              placeholder="English title..."
+                              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <span className="block text-[11px] text-slate-500">
+                              หัวข้อ (ไทย / Thai)
+                            </span>
+                            <input
+                              type="text"
+                              dir="ltr"
+                              maxLength={140}
+                              value={draft.thTitle}
+                              onChange={(e) =>
+                                updateDynamicField(item.id, 'thTitle', e.target.value)
+                              }
+                              placeholder="ชื่อหัวข้อภาษาไทย..."
+                              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Description 3 languages */}
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                          <div className="space-y-1">
+                            <span className="block text-[11px] text-slate-500">
+                              الوصف — العربية (الأساسي)
+                            </span>
+                            <textarea
+                              rows={2}
+                              dir="rtl"
+                              maxLength={500}
+                              value={draft.arDesc}
+                              onChange={(e) =>
+                                updateDynamicField(item.id, 'arDesc', e.target.value)
+                              }
+                              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <span className="block text-[11px] text-slate-500">
+                              Description (English)
+                            </span>
+                            <textarea
+                              rows={2}
+                              dir="ltr"
+                              maxLength={500}
+                              value={draft.enDesc}
+                              onChange={(e) =>
+                                updateDynamicField(item.id, 'enDesc', e.target.value)
+                              }
+                              placeholder="English description..."
+                              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <span className="block text-[11px] text-slate-500">
+                              คำอธิบาย (ไทย / Thai)
+                            </span>
+                            <textarea
+                              rows={2}
+                              dir="ltr"
+                              maxLength={500}
+                              value={draft.thDesc}
+                              onChange={(e) =>
+                                updateDynamicField(item.id, 'thDesc', e.target.value)
+                              }
+                              placeholder="คำอธิบายภาษาไทย..."
+                              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-teal-700"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

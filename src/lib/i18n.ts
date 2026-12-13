@@ -1,4 +1,4 @@
-import { SiteTranslations, SupportedLocale } from '../types/mediaLink';
+import { MediaLink, SiteTranslations, SupportedLocale } from '../types/mediaLink';
 
 export interface TranslationCatalogEntry {
   key: string;
@@ -18,6 +18,7 @@ export const TRANSLATION_CATALOG: TranslationCatalogEntry[] = [
   { key: 'secondStepNameLabel', group: 'auth', labelAr: 'تسمية حقل الاسم' },
   { key: 'secondStepCodeLabel', group: 'auth', labelAr: 'تسمية حقل رقم الدخول' },
   { key: 'secondStepSubmitBtn', group: 'auth', labelAr: 'زر تأكيد الدخول' },
+  { key: 'forgotAccessLink', group: 'auth', labelAr: 'زر نسيت الاسم والرقم' },
   { key: 'studioHeading', group: 'studio', labelAr: 'عنوان قسم إنشاء الرابط' },
   { key: 'libraryHeading', group: 'studio', labelAr: 'عنوان قسم المكتبة' },
   { key: 'settingsHeading', group: 'studio', labelAr: 'عنوان قسم الإعدادات' },
@@ -53,6 +54,7 @@ export const DEFAULT_TRANSLATIONS: SiteTranslations = {
     secondStepNameLabel: 'الاسم',
     secondStepCodeLabel: 'رقم الدخول',
     secondStepSubmitBtn: 'دخول للوحة التحكم',
+    forgotAccessLink: 'نسيت الاسم أو رقم الدخول؟ إرسال للبريد / إعادة تعيين',
     studioHeading: 'إنشاء رابط إعلاني ذكي',
     libraryHeading: 'مكتبة الروابط والحملات',
     settingsHeading: 'إعدادات الصفحة والأمان والترجمة',
@@ -86,6 +88,7 @@ export const DEFAULT_TRANSLATIONS: SiteTranslations = {
     secondStepNameLabel: 'Name',
     secondStepCodeLabel: 'Access Code',
     secondStepSubmitBtn: 'Unlock Dashboard',
+    forgotAccessLink: 'Forgot name or access code? Send to email / Reset',
     studioHeading: 'Create Promotional Link',
     libraryHeading: 'Links & Campaigns Library',
     settingsHeading: 'Page Settings, Security & Translation',
@@ -119,6 +122,7 @@ export const DEFAULT_TRANSLATIONS: SiteTranslations = {
     secondStepNameLabel: 'ชื่อ',
     secondStepCodeLabel: 'รหัสเข้าใช้งาน',
     secondStepSubmitBtn: 'เข้าสู่ระบบ',
+    forgotAccessLink: 'ลืมชื่อหรือรหัสเข้าใช้งาน? ส่งไปยังอีเมล / ตั้งค่าใหม่',
     studioHeading: 'สร้างลิงก์โปรโมตอัจฉริยะ',
     libraryHeading: 'คลังลิงก์และแคมเปญ',
     settingsHeading: 'ตั้งค่าหน้าเว็บ ความปลอดภัย และคำแปล',
@@ -167,4 +171,18 @@ export function tText(
     return custom;
   }
   return DEFAULT_TRANSLATIONS[locale]?.[key] || DEFAULT_TRANSLATIONS.ar[key] || key;
+}
+
+export function tLinkField(
+  item: MediaLink,
+  locale: SupportedLocale,
+  field: 'title' | 'description',
+): string {
+  if (locale === 'en' || locale === 'th') {
+    const localized = item.translations?.[locale]?.[field];
+    if (typeof localized === 'string' && localized.trim().length > 0) {
+      return localized.trim();
+    }
+  }
+  return item[field] || '';
 }

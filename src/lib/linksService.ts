@@ -19,8 +19,10 @@ import { isHttpUrl, isLocalOrHttpUrl, parseMediaInput } from './mediaParser';
 import {
   AttachmentType,
   CtaType,
+  EMPTY_LINK_TRANSLATIONS,
   EMPTY_SOURCE_STATS,
   LINK_CONSTRAINTS,
+  LinkTranslations,
   MediaAttachment,
   MediaLink,
   MediaLinkDraft,
@@ -90,6 +92,22 @@ function sanitizeSourceStats(raw: unknown): SourceStats {
   };
 }
 
+export function sanitizeLinkTranslations(raw: unknown): LinkTranslations {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const enObj = obj.en && typeof obj.en === 'object' ? (obj.en as Record<string, unknown>) : {};
+  const thObj = obj.th && typeof obj.th === 'object' ? (obj.th as Record<string, unknown>) : {};
+  return {
+    en: {
+      title: String(enObj.title ?? '').trim().slice(0, LINK_CONSTRAINTS.TITLE_MAX),
+      description: String(enObj.description ?? '').trim().slice(0, LINK_CONSTRAINTS.DESCRIPTION_MAX),
+    },
+    th: {
+      title: String(thObj.title ?? '').trim().slice(0, LINK_CONSTRAINTS.TITLE_MAX),
+      description: String(thObj.description ?? '').trim().slice(0, LINK_CONSTRAINTS.DESCRIPTION_MAX),
+    },
+  };
+}
+
 export function resolveCtaType(url: string, explicit?: CtaType): CtaType {
   const cleanUrl = url.trim();
   if (!cleanUrl) return 'none';
@@ -129,6 +147,7 @@ function mapDocToMediaLink(id: string, data: Record<string, unknown>): MediaLink
     expiresAt: toNonNegInt(data.expiresAt),
     ctaUrl,
     ctaType,
+    translations: sanitizeLinkTranslations(data.translations),
     viewsCount: toNonNegInt(data.viewsCount),
     clicksCount: toNonNegInt(data.clicksCount),
     sourceStats: sanitizeSourceStats(data.sourceStats),
@@ -216,6 +235,7 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
   );
   const expiresAt = toNonNegInt(draft.expiresAt);
   const isHidden = Boolean(draft.isHidden);
+  const translations = sanitizeLinkTranslations(draft.translations || EMPTY_LINK_TRANSLATIONS);
 
   const path = `${COLLECTION}/${id}`;
   try {
@@ -237,6 +257,7 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
       expiresAt,
       ctaUrl,
       ctaType,
+      translations,
       viewsCount: 0,
       clicksCount: 0,
       sourceStats: { ...EMPTY_SOURCE_STATS },
@@ -263,6 +284,7 @@ export async function createMediaLink(uid: string, draft: MediaLinkDraft): Promi
       expiresAt,
       ctaUrl,
       ctaType,
+      translations,
       viewsCount: 0,
       clicksCount: 0,
       sourceStats: { ...EMPTY_SOURCE_STATS },
@@ -312,6 +334,7 @@ export async function updateMediaLink(
   );
   const expiresAt = toNonNegInt(draft.expiresAt);
   const isHidden = typeof draft.isHidden === 'boolean' ? draft.isHidden : existingItem.isHidden;
+  const translations = sanitizeLinkTranslations(draft.translations ?? existingItem.translations);
 
   const path = `${COLLECTION}/${existingItem.id}`;
   try {
@@ -331,6 +354,7 @@ export async function updateMediaLink(
       expiresAt,
       ctaUrl,
       ctaType,
+      translations,
       viewsCount: existingItem.viewsCount ?? 0,
       clicksCount: existingItem.clicksCount ?? 0,
       sourceStats: existingItem.sourceStats ?? { ...EMPTY_SOURCE_STATS },
@@ -353,6 +377,45 @@ export async function updateMediaLink(
       expiresAt,
       ctaUrl,
       ctaType,
+      translations,
+      updatedAt: Date.now(),
+    };
+  } catch (error) {
+    throw handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateLinkTranslations(
+  item: MediaLink,
+  nextArTitle: string,
+  nextArDescription: string,
+  nextTranslations: LinkTranslations,
+): Promise<MediaLink> {
+  const title = nextArTitle.trim().slice(0, LINK_CONSTRAINTS.TITLE_MAX) || item.title;
+  const description = nextArDescription.trim().slice(0, LINK_CONSTRAINTS.DESCRIPTION_MAX);
+  const translations = sanitizeLinkTranslations(nextTranslations);
+  const path = `${COLLECTION}/${item.id}`;
+
+  try {
+    await updateDoc(doc(db, COLLECTION, item.id), {
+      title,
+      description,
+      attachments: item.attachments ?? [],
+      isHidden: item.isHidden ?? false,
+      expiresAt: item.expiresAt ?? 0,
+      ctaUrl: item.ctaUrl ?? '',
+      ctaType: item.ctaType ?? 'none',
+      translations,
+      viewsCount: item.viewsCount ?? 0,
+      clicksCount: item.clicksCount ?? 0,
+      sourceStats: item.sourceStats ?? { ...EMPTY_SOURCE_STATS },
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...item,
+      title,
+      description,
+      translations,
       updatedAt: Date.now(),
     };
   } catch (error) {
@@ -369,6 +432,7 @@ export async function toggleLinkVisibility(item: MediaLink, nextHidden: boolean)
       expiresAt: item.expiresAt ?? 0,
       ctaUrl: item.ctaUrl ?? '',
       ctaType: item.ctaType ?? 'none',
+      translations: sanitizeLinkTranslations(item.translations),
       viewsCount: item.viewsCount ?? 0,
       clicksCount: item.clicksCount ?? 0,
       sourceStats: item.sourceStats ?? { ...EMPTY_SOURCE_STATS },

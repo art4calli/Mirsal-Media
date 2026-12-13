@@ -6,6 +6,19 @@ export type CtaType = 'none' | 'page' | 'pdf';
 export type TrafficSource = 'line' | 'whatsapp' | 'telegram' | 'facebook' | 'x' | 'direct';
 export type SupportedLocale = 'ar' | 'en' | 'th';
 
+export type ChannelIconType =
+  | 'whatsapp'
+  | 'line'
+  | 'telegram'
+  | 'youtube'
+  | 'instagram'
+  | 'tiktok'
+  | 'facebook'
+  | 'x'
+  | 'phone'
+  | 'website'
+  | 'custom';
+
 export const LINK_CONSTRAINTS = {
   ID_MIN: 4,
   ID_MAX: 64,
@@ -25,6 +38,21 @@ export interface MediaAttachment {
   url: string;
   label: string;
 }
+
+export interface LinkLocaleText {
+  title: string;
+  description: string;
+}
+
+export interface LinkTranslations {
+  en: LinkLocaleText;
+  th: LinkLocaleText;
+}
+
+export const EMPTY_LINK_TRANSLATIONS: LinkTranslations = {
+  en: { title: '', description: '' },
+  th: { title: '', description: '' },
+};
 
 export type SourceStats = Record<TrafficSource, number>;
 
@@ -55,6 +83,7 @@ export interface MediaLink {
   expiresAt: number;
   ctaUrl: string;
   ctaType: CtaType;
+  translations: LinkTranslations;
   viewsCount: number;
   clicksCount: number;
   sourceStats: SourceStats;
@@ -75,6 +104,7 @@ export interface MediaLinkDraft {
   expiresAt: number;
   ctaUrl: string;
   ctaType: CtaType;
+  translations?: LinkTranslations;
 }
 
 export interface SocialChannels {
@@ -86,6 +116,15 @@ export interface SocialChannels {
   facebook: string;
   phone: string;
   website: string;
+}
+
+export interface ChannelItem {
+  id: string;
+  name: string;
+  iconType: ChannelIconType;
+  iconUrl: string;
+  url: string;
+  fallbackUrl: string;
 }
 
 export type TranslationMap = Record<string, string>;
@@ -103,6 +142,7 @@ export interface SiteSettings {
   metaPixelId: string;
   tiktokPixelId: string;
   channels: SocialChannels;
+  channelItems: ChannelItem[];
   translations: SiteTranslations;
   updatedAt?: number;
 }

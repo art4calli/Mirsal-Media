@@ -77,6 +77,22 @@ service cloud.firestore {
         && isNonNegInt(stats.direct);
     }
 
+    function isValidLocaleLinkText(entry) {
+      return entry is map
+        && entry.keys().hasAll(['title', 'description'])
+        && entry.keys().hasOnly(['title', 'description'])
+        && entry.title is string && entry.title.size() <= 140
+        && entry.description is string && entry.description.size() <= 500;
+    }
+
+    function isValidLinkTranslations(tr) {
+      return tr is map
+        && tr.keys().hasAll(['en', 'th'])
+        && tr.keys().hasOnly(['en', 'th'])
+        && isValidLocaleLinkText(tr.en)
+        && isValidLocaleLinkText(tr.th);
+    }
+
     function isValidCounterStep(nextVal, prevVal) {
       return nextVal is int && nextVal >= prevVal && nextVal <= prevVal + 1;
     }
@@ -101,7 +117,7 @@ service cloud.firestore {
         'id', 'ownerId', 'title', 'description', 'mediaType',
         'sourceType', 'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
         'thumbnailUrl', 'targetUrl', 'redirectMode', 'attachments',
-        'isHidden', 'expiresAt', 'ctaUrl', 'ctaType',
+        'isHidden', 'expiresAt', 'ctaUrl', 'ctaType', 'translations',
         'viewsCount', 'clicksCount', 'sourceStats',
         'createdAt', 'updatedAt'
       ])
@@ -109,7 +125,7 @@ service cloud.firestore {
         'id', 'ownerId', 'title', 'description', 'mediaType',
         'sourceType', 'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
         'thumbnailUrl', 'targetUrl', 'redirectMode', 'attachments',
-        'isHidden', 'expiresAt', 'ctaUrl', 'ctaType',
+        'isHidden', 'expiresAt', 'ctaUrl', 'ctaType', 'translations',
         'viewsCount', 'clicksCount', 'sourceStats',
         'createdAt', 'updatedAt'
       ])
@@ -131,6 +147,7 @@ service cloud.firestore {
       && data.expiresAt is int && data.expiresAt >= 0 && data.expiresAt <= 9999999999999
       && isValidOptionalUrl(data.ctaUrl)
       && data.ctaType in ['none', 'page', 'pdf']
+      && isValidLinkTranslations(data.translations)
       && isNonNegInt(data.viewsCount)
       && isNonNegInt(data.clicksCount)
       && isValidSourceStats(data.sourceStats)
@@ -152,6 +169,18 @@ service cloud.firestore {
         && isValidChannelValue(ch.website);
     }
 
+    function isValidChannelItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'iconType', 'iconUrl', 'url', 'fallbackUrl'])
+        && item.keys().hasOnly(['id', 'name', 'iconType', 'iconUrl', 'url', 'fallbackUrl'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 40 && item.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && item.name is string && item.name.size() <= 50
+        && item.iconType in ['whatsapp', 'line', 'telegram', 'youtube', 'instagram', 'tiktok', 'facebook', 'x', 'phone', 'website', 'custom']
+        && isValidOptionalUrl(item.iconUrl)
+        && isValidChannelValue(item.url)
+        && isValidOptionalUrl(item.fallbackUrl);
+    }
+
     function isValidTranslations(tr) {
       return tr is map
         && tr.keys().hasAll(['ar', 'en', 'th'])
@@ -164,11 +193,11 @@ service cloud.firestore {
     function isValidSiteSettings(data) {
       return data.keys().hasAll([
         'brandTitle', 'brandDescription', 'logoUrl',
-        'metaPixelId', 'tiktokPixelId', 'channels', 'translations', 'updatedAt'
+        'metaPixelId', 'tiktokPixelId', 'channels', 'channelItems', 'translations', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'brandTitle', 'brandDescription', 'logoUrl',
-        'metaPixelId', 'tiktokPixelId', 'channels', 'translations', 'updatedAt'
+        'metaPixelId', 'tiktokPixelId', 'channels', 'channelItems', 'translations', 'updatedAt'
       ])
       && data.brandTitle is string && data.brandTitle.size() >= 1 && data.brandTitle.size() <= 80
       && data.brandDescription is string && data.brandDescription.size() <= 300
@@ -176,6 +205,8 @@ service cloud.firestore {
       && data.metaPixelId is string && data.metaPixelId.size() <= 32 && data.metaPixelId.matches('^[0-9]*$')
       && data.tiktokPixelId is string && data.tiktokPixelId.size() <= 64 && data.tiktokPixelId.matches('^[a-zA-Z0-9_\\-]*$')
       && isValidChannels(data.channels)
+      && data.channelItems is list && data.channelItems.size() <= 20
+      && (data.channelItems.size() == 0 || isValidChannelItem(data.channelItems[0]))
       && isValidTranslations(data.translations)
       && data.updatedAt is timestamp;
     }
@@ -232,7 +263,7 @@ service cloud.firestore {
               'title', 'description', 'mediaType', 'sourceType',
               'originalUrl', 'gdriveFileId', 'resolvedMediaUrl',
               'thumbnailUrl', 'targetUrl', 'redirectMode', 'attachments',
-              'isHidden', 'expiresAt', 'ctaUrl', 'ctaType',
+              'isHidden', 'expiresAt', 'ctaUrl', 'ctaType', 'translations',
               'viewsCount', 'clicksCount', 'sourceStats', 'updatedAt'
             ])
             && isAllowedEmail()
@@ -265,7 +296,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'brandTitle', 'brandDescription', 'logoUrl',
-          'metaPixelId', 'tiktokPixelId', 'channels', 'translations', 'updatedAt'
+          'metaPixelId', 'tiktokPixelId', 'channels', 'channelItems', 'translations', 'updatedAt'
         ])
         && isAllowedEmail();
     }

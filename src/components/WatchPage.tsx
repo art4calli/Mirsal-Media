@@ -9,18 +9,14 @@ import {
   EyeOff,
   FileText,
   Film,
-  Globe,
   Image as ImageIcon,
   Maximize2,
-  MessageCircle,
   Music,
-  Phone,
   Play,
-  Send,
   Share2,
   X,
 } from 'lucide-react';
-import { getLocaleMeta, tText } from '../lib/i18n';
+import { getLocaleMeta, tLinkField, tText } from '../lib/i18n';
 import {
   detectTrafficSource,
   getPublicMediaLink,
@@ -33,13 +29,14 @@ import {
   resolveAttachmentMedia,
 } from '../lib/mediaParser';
 import { initPixels, trackPixelCustomEvent } from '../lib/pixels';
-import { DEFAULT_SITE_SETTINGS } from '../lib/settingsService';
+import { buildChannelDeepLink, DEFAULT_SITE_SETTINGS } from '../lib/settingsService';
 import {
+  ChannelItem,
   MediaLink,
   SiteSettings,
-  SocialChannels,
   SupportedLocale,
 } from '../types/mediaLink';
+import { ChannelBrandIcon } from './BrandIcons';
 
 interface WatchPageProps {
   linkId: string;
@@ -133,9 +130,10 @@ export const WatchPage: React.FC<WatchPageProps> = ({
           return;
         }
         setItem(res);
-        document.title = `${res.isHidden ? siteSettings.brandTitle : res.title} — ${
-          siteSettings.brandTitle
-        }`;
+        const localizedTitle = res.isHidden
+          ? siteSettings.brandTitle
+          : tLinkField(res, locale, 'title');
+        document.title = `${localizedTitle} — ${siteSettings.brandTitle}`;
 
         // Pixels & Analytics (skip if hidden)
         if (!res.isHidden) {
@@ -347,66 +345,69 @@ export const WatchPage: React.FC<WatchPageProps> = ({
   );
 
   const activeChannels = useMemo(() => {
-    const ch = siteSettings.channels;
-    const entries: Array<{
-      key: keyof SocialChannels;
-      href: string;
-      label: string;
-      icon: React.ReactNode;
-    }> = [
-      {
-        key: 'whatsapp',
-        href: ch.whatsapp,
-        label: 'WhatsApp',
-        icon: <MessageCircle className="w-5 h-5" />,
-      },
-      {
-        key: 'line',
-        href: ch.line,
-        label: 'LINE',
-        icon: (
-          <span className="text-[11px] font-bold tracking-tight">LINE</span>
-        ),
-      },
-      {
-        key: 'telegram',
-        href: ch.telegram,
-        label: 'Telegram',
-        icon: <Send className="w-5 h-5" />,
-      },
-      {
-        key: 'instagram',
-        href: ch.instagram,
-        label: 'Instagram',
-        icon: <ImageIcon className="w-5 h-5" />,
-      },
-      {
-        key: 'tiktok',
-        href: ch.tiktok,
-        label: 'TikTok',
-        icon: <Film className="w-5 h-5" />,
-      },
-      {
-        key: 'facebook',
-        href: ch.facebook,
-        label: 'Facebook',
-        icon: <span className="text-sm font-bold">f</span>,
-      },
-      {
-        key: 'phone',
-        href: ch.phone,
-        label: 'Phone',
-        icon: <Phone className="w-5 h-5" />,
-      },
-      {
-        key: 'website',
-        href: ch.website,
-        label: 'Website',
-        icon: <Globe className="w-5 h-5" />,
-      },
-    ];
-    return entries.filter((e) => e.href && (e.href.startsWith('http') || e.href.startsWith('tel:')));
-  }, [siteSettings.channels]);
+    return (siteSettings.channelItems || []).filter(
+      (ch) => ch.url && (ch.url.startsWith('http://') || ch.url.startsWith('https://') || ch.url.startsWith('tel:')),
+    );
+  }, [siteSettings.channelItems]);
+
+  const companyWebsiteFallback = useMemo(() => {
+    const siteCh = (siteSettings.channelItems || []).find(
+      (c) => c.iconType === 'website' && /^https?:\/\//i.test(c.url),
+    );
+    return siteCh?.url || siteSettings.channels?.website || '';
+  }, [siteSettings.channelItems, siteSettings.channels]);
+
+  const handleOpenChannel = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    ch: ChannelItem,
+  ) => {
+    handleTrackOutboundClick();
+
+    if (ch.url.startsWith('tel:')) {
+      return;
+    }
+
+    const { deepLink, webFallback } = buildChannelDeepLink(ch, companyWebsiteFallback);
+    if (!deepLink) {
+      // If user supplied a custom fallbackUrl on a non-app channel, let default href open
+      return;
+    }
+
+    const isSafeDeep = /^(line|whatsapp|tg):\/\//i.test(deepLink);
+    const isSafeFallback = /^https?:\/\//i.test(webFallback);
+    if (!isSafeDeep) return;
+
+    e.preventDefault();
+
+    let appOpened = false;
+    const markOpened = () => {
+      appOpened = true;
+      cleanup();
+    };
+    const onVisChange = () => {
+      if (document.hidden) {
+        markOpened();
+      }
+    };
+    const cleanup = () => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('pagehide', markOpened);
+      window.removeEventListener('blur', markOpened);
+    };
+
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('pagehide', markOpened);
+    window.addEventListener('blur', markOpened);
+
+    window.location.href = deepLink;
+
+    window.setTimeout(() => {
+      cleanup();
+      if (!appOpened && !document.hidden && isSafeFallback) {
+        window.location.href = webFallback;
+      }
+    }, 1400);
+  };
 
   const renderChannelFooter = () => {
     if (activeChannels.length === 0) return null;
@@ -415,16 +416,21 @@ export const WatchPage: React.FC<WatchPageProps> = ({
         <div className="max-w-5xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-center gap-3">
           {activeChannels.map((ch) => (
             <a
-              key={ch.key}
-              href={ch.href}
-              target={ch.key === 'phone' ? undefined : '_blank'}
-              rel={ch.key === 'phone' ? undefined : 'noopener noreferrer'}
-              onClick={handleTrackOutboundClick}
-              aria-label={ch.label}
-              title={ch.label}
+              key={ch.id}
+              href={ch.url}
+              target={ch.url.startsWith('tel:') ? undefined : '_blank'}
+              rel={ch.url.startsWith('tel:') ? undefined : 'noopener noreferrer'}
+              onClick={(e) => handleOpenChannel(e, ch)}
+              aria-label={ch.name || ch.iconType}
+              title={ch.name || ch.iconType}
               className="w-11 h-11 rounded-full bg-slate-900 border border-slate-800 hover:border-teal-500 hover:bg-teal-600 text-slate-200 hover:text-white flex items-center justify-center transition-colors"
             >
-              {ch.icon}
+              <ChannelBrandIcon
+                iconType={ch.iconType}
+                iconUrl={ch.iconUrl}
+                alt={ch.name || ch.iconType}
+                className="w-5 h-5"
+              />
             </a>
           ))}
         </div>
@@ -463,6 +469,9 @@ export const WatchPage: React.FC<WatchPageProps> = ({
     );
   }
 
+  const displayTitle = tLinkField(item, locale, 'title');
+  const displayDescription = tLinkField(item, locale, 'description');
+
   const isExpired = item.expiresAt > 0 && nowMs > item.expiresAt;
   const msRemaining = item.expiresAt > 0 ? Math.max(0, item.expiresAt - nowMs) : 0;
 
@@ -479,7 +488,7 @@ export const WatchPage: React.FC<WatchPageProps> = ({
         <main className="flex-1 flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-xl p-8 text-center space-y-4">
             <ExternalLink className="w-9 h-9 text-teal-400 mx-auto" />
-            <h1 className="text-lg font-semibold leading-snug">{item.title}</h1>
+            <h1 className="text-lg font-semibold leading-snug">{displayTitle}</h1>
             <p className="text-xs text-slate-400">{tr('watchInstantRedirecting')}</p>
             <a
               href={item.targetUrl}
@@ -508,7 +517,7 @@ export const WatchPage: React.FC<WatchPageProps> = ({
   const encodedFbUrl = encodeURIComponent(withVia('facebook'));
   const encodedXUrl = encodeURIComponent(withVia('x'));
   const encodedLineUrl = encodeURIComponent(lineWatchUrl);
-  const encodedTitle = encodeURIComponent(item.title);
+  const encodedTitle = encodeURIComponent(displayTitle);
 
   // Determine external action button (link card target OR optional ctaUrl)
   const actionUrl =
@@ -786,7 +795,7 @@ export const WatchPage: React.FC<WatchPageProps> = ({
             <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-6 space-y-5">
               <div className="flex items-start justify-between gap-4">
                 <h1 className="text-2xl sm:text-3xl font-bold text-white leading-snug text-balance">
-                  {item.title}
+                  {displayTitle}
                 </h1>
 
                 {/* Icon-only Share Button */}
@@ -872,9 +881,9 @@ export const WatchPage: React.FC<WatchPageProps> = ({
                 )}
               </div>
 
-              {item.description && (
+              {displayDescription && (
                 <p className="text-sm sm:text-base text-slate-300 leading-relaxed whitespace-pre-line border-t border-slate-800 pt-4">
-                  {item.description}
+                  {displayDescription}
                 </p>
               )}
 

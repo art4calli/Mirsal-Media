@@ -6,6 +6,8 @@ import { DEFAULT_TRANSLATIONS } from './i18n';
 import { extractGoogleDriveFileId } from './mediaParser';
 import {
   AccessControl,
+  ChannelIconType,
+  ChannelItem,
   SiteSettings,
   SiteTranslations,
   SocialChannels,
@@ -25,6 +27,18 @@ export const EMPTY_CHANNELS: SocialChannels = {
   website: '',
 };
 
+export const DEFAULT_CHANNEL_ITEMS: ChannelItem[] = [
+  { id: 'ch_line', name: 'LINE', iconType: 'line', iconUrl: '', url: '', fallbackUrl: '' },
+  { id: 'ch_whatsapp', name: 'WhatsApp', iconType: 'whatsapp', iconUrl: '', url: '', fallbackUrl: '' },
+  { id: 'ch_youtube', name: 'YouTube', iconType: 'youtube', iconUrl: '', url: '', fallbackUrl: '' },
+  { id: 'ch_telegram', name: 'Telegram', iconType: 'telegram', iconUrl: '', url: '', fallbackUrl: '' },
+  { id: 'ch_instagram', name: 'Instagram', iconType: 'instagram', iconUrl: '', url: '', fallbackUrl: '' },
+  { id: 'ch_tiktok', name: 'TikTok', iconType: 'tiktok', iconUrl: '', url: '', fallbackUrl: '' },
+  { id: 'ch_facebook', name: 'Facebook', iconType: 'facebook', iconUrl: '', url: '', fallbackUrl: '' },
+  { id: 'ch_phone', name: 'Phone', iconType: 'phone', iconUrl: '', url: '', fallbackUrl: '' },
+  { id: 'ch_website', name: 'Website', iconType: 'website', iconUrl: '', url: '', fallbackUrl: '' },
+];
+
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   brandTitle: 'مِرسال',
   brandDescription: '',
@@ -32,6 +46,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   metaPixelId: '',
   tiktokPixelId: '',
   channels: { ...EMPTY_CHANNELS },
+  channelItems: DEFAULT_CHANNEL_ITEMS.map((item) => ({ ...item })),
   translations: {
     ar: { ...DEFAULT_TRANSLATIONS.ar },
     en: { ...DEFAULT_TRANSLATIONS.en },
@@ -55,7 +70,7 @@ function sanitizeTranslationBranch(
   return result;
 }
 
-export function normalizeChannelValue(key: keyof SocialChannels, raw: string): string {
+export function normalizeChannelValue(key: ChannelIconType, raw: string): string {
   const val = raw.trim().slice(0, 512);
   if (!val) return '';
 
@@ -69,6 +84,16 @@ export function normalizeChannelValue(key: keyof SocialChannels, raw: string): s
     if (/^https?:\/\//i.test(val)) return val;
     const digits = val.replace(/[^0-9]/g, '');
     return digits ? `https://wa.me/${digits}` : '';
+  }
+
+  if (key === 'line') {
+    if (/^https?:\/\//i.test(val)) return val;
+    if (/^[@~][a-zA-Z0-9._-]+$/.test(val)) {
+      return `https://line.me/ti/p/${val}`;
+    }
+    if (/^[a-zA-Z0-9._-]+$/.test(val)) {
+      return `https://line.me/ti/p/~${val}`;
+    }
   }
 
   if (/^https?:\/\//i.test(val)) return val;
@@ -87,9 +112,90 @@ export function normalizeLogoUrl(raw: string): string {
   return '';
 }
 
+function normalizeOptionalUrl(raw: string): string {
+  const val = raw.trim().slice(0, 2048);
+  if (!val) return '';
+  if (/^https?:\/\//i.test(val) || /^\/[a-zA-Z0-9_./-]+$/.test(val)) {
+    return val;
+  }
+  if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(val)) {
+    return `https://${val}`;
+  }
+  return '';
+}
+
+const VALID_ICON_TYPES: ReadonlySet<ChannelIconType> = new Set([
+  'whatsapp',
+  'line',
+  'telegram',
+  'youtube',
+  'instagram',
+  'tiktok',
+  'facebook',
+  'x',
+  'phone',
+  'website',
+  'custom',
+]);
+
+function sanitizeChannelId(raw: unknown, fallbackIndex: number): string {
+  const cleaned = String(raw ?? '')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 40);
+  return cleaned || `ch_${fallbackIndex + 1}`;
+}
+
+export function sanitizeChannelItems(raw: unknown): ChannelItem[] {
+  if (!Array.isArray(raw)) return [];
+  const list: ChannelItem[] = [];
+  for (let i = 0; i < raw.length && list.length < 20; i++) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const rawIcon = String(obj.iconType ?? 'website') as ChannelIconType;
+    const iconType: ChannelIconType = VALID_ICON_TYPES.has(rawIcon) ? rawIcon : 'custom';
+    list.push({
+      id: sanitizeChannelId(obj.id, i),
+      name: String(obj.name ?? '').trim().slice(0, 50),
+      iconType,
+      iconUrl: normalizeLogoUrl(String(obj.iconUrl ?? '')),
+      url: normalizeChannelValue(iconType, String(obj.url ?? '')),
+      fallbackUrl: normalizeOptionalUrl(String(obj.fallbackUrl ?? '')),
+    });
+  }
+  return list;
+}
+
+function deriveLegacyChannelsMap(items: ChannelItem[], fallbackMap?: SocialChannels): SocialChannels {
+  const findFirst = (type: ChannelIconType) =>
+    items.find((x) => x.iconType === type && x.url)?.url || '';
+
+  return {
+    whatsapp: findFirst('whatsapp') || fallbackMap?.whatsapp || '',
+    line: findFirst('line') || fallbackMap?.line || '',
+    telegram: findFirst('telegram') || fallbackMap?.telegram || '',
+    instagram: findFirst('instagram') || fallbackMap?.instagram || '',
+    tiktok: findFirst('tiktok') || fallbackMap?.tiktok || '',
+    facebook: findFirst('facebook') || fallbackMap?.facebook || '',
+    phone: findFirst('phone') || fallbackMap?.phone || '',
+    website: findFirst('website') || fallbackMap?.website || '',
+  };
+}
+
+function migrateChannelsMapToItems(ch: SocialChannels): ChannelItem[] {
+  const base = DEFAULT_CHANNEL_ITEMS.map((item) => ({ ...item }));
+  return base.map((item) => {
+    if (item.iconType in ch) {
+      const legacyVal = ch[item.iconType as keyof SocialChannels] || '';
+      return { ...item, url: legacyVal };
+    }
+    return item;
+  });
+}
+
 function mapSiteDoc(data: Record<string, unknown>): SiteSettings {
   const rawChannels = (data.channels as Record<string, unknown>) || {};
-  const channels: SocialChannels = {
+  const legacyChannels: SocialChannels = {
     whatsapp: String(rawChannels.whatsapp ?? ''),
     line: String(rawChannels.line ?? ''),
     telegram: String(rawChannels.telegram ?? ''),
@@ -99,6 +205,11 @@ function mapSiteDoc(data: Record<string, unknown>): SiteSettings {
     phone: String(rawChannels.phone ?? ''),
     website: String(rawChannels.website ?? ''),
   };
+
+  const hasCustomItems = Array.isArray(data.channelItems);
+  const channelItems = hasCustomItems
+    ? sanitizeChannelItems(data.channelItems)
+    : migrateChannelsMapToItems(legacyChannels);
 
   const rawTr = (data.translations as Record<string, unknown>) || {};
   const translations: SiteTranslations = {
@@ -113,9 +224,62 @@ function mapSiteDoc(data: Record<string, unknown>): SiteSettings {
     logoUrl: String(data.logoUrl ?? '').trim(),
     metaPixelId: String(data.metaPixelId ?? '').replace(/[^0-9]/g, '').slice(0, 32),
     tiktokPixelId: String(data.tiktokPixelId ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
-    channels,
+    channels: legacyChannels,
+    channelItems,
     translations,
   };
+}
+
+export function buildChannelDeepLink(
+  item: ChannelItem,
+  companyWebsiteFallback?: string,
+): { deepLink: string | null; webFallback: string } {
+  const rawUrl = item.url.trim();
+  const explicitFallback = item.fallbackUrl.trim();
+  const defaultWeb = /^https?:\/\//i.test(rawUrl)
+    ? rawUrl
+    : explicitFallback || companyWebsiteFallback || '';
+  const webFallback = explicitFallback || defaultWeb || companyWebsiteFallback || rawUrl;
+
+  if (item.iconType === 'line' || /line\.me|lin\.ee/i.test(rawUrl)) {
+    const tiMatch = rawUrl.match(/line\.me\/(?:R\/)?ti\/p\/([@~]?[a-zA-Z0-9._-]+)/i);
+    if (tiMatch?.[1]) {
+      return {
+        deepLink: `line://ti/p/${tiMatch[1]}`,
+        webFallback,
+      };
+    }
+    const linEeMatch = rawUrl.match(/^https?:\/\/lin\.ee\/([a-zA-Z0-9_-]+)/i);
+    if (linEeMatch?.[1]) {
+      return {
+        deepLink: `line://nv/chat`,
+        webFallback,
+      };
+    }
+    return { deepLink: null, webFallback };
+  }
+
+  if (item.iconType === 'whatsapp' || /wa\.me|whatsapp\.com/i.test(rawUrl)) {
+    const waMatch = rawUrl.match(/wa\.me\/(\d+)/i);
+    if (waMatch?.[1]) {
+      return {
+        deepLink: `whatsapp://send?phone=${waMatch[1]}`,
+        webFallback,
+      };
+    }
+  }
+
+  if (item.iconType === 'telegram' || /t\.me\//i.test(rawUrl)) {
+    const tgMatch = rawUrl.match(/t\.me\/([a-zA-Z0-9_]+)/i);
+    if (tgMatch?.[1]) {
+      return {
+        deepLink: `tg://resolve?domain=${tgMatch[1]}`,
+        webFallback,
+      };
+    }
+  }
+
+  return { deepLink: null, webFallback };
 }
 
 export async function getPublicSiteSettings(): Promise<SiteSettings> {
@@ -137,16 +301,8 @@ export async function saveSiteSettings(settings: SiteSettings): Promise<SiteSett
   const metaPixelId = settings.metaPixelId.replace(/[^0-9]/g, '').slice(0, 32);
   const tiktokPixelId = settings.tiktokPixelId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
 
-  const channels: SocialChannels = {
-    whatsapp: normalizeChannelValue('whatsapp', settings.channels.whatsapp),
-    line: normalizeChannelValue('line', settings.channels.line),
-    telegram: normalizeChannelValue('telegram', settings.channels.telegram),
-    instagram: normalizeChannelValue('instagram', settings.channels.instagram),
-    tiktok: normalizeChannelValue('tiktok', settings.channels.tiktok),
-    facebook: normalizeChannelValue('facebook', settings.channels.facebook),
-    phone: normalizeChannelValue('phone', settings.channels.phone),
-    website: normalizeChannelValue('website', settings.channels.website),
-  };
+  const channelItems = sanitizeChannelItems(settings.channelItems);
+  const channels = deriveLegacyChannelsMap(channelItems);
 
   const translations: SiteTranslations = {
     ar: sanitizeTranslationBranch(settings.translations?.ar, DEFAULT_TRANSLATIONS.ar),
@@ -162,6 +318,7 @@ export async function saveSiteSettings(settings: SiteSettings): Promise<SiteSett
       metaPixelId,
       tiktokPixelId,
       channels,
+      channelItems,
       translations,
       updatedAt: serverTimestamp(),
     });
@@ -173,6 +330,7 @@ export async function saveSiteSettings(settings: SiteSettings): Promise<SiteSett
       metaPixelId,
       tiktokPixelId,
       channels,
+      channelItems,
       translations,
       updatedAt: Date.now(),
     };
