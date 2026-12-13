@@ -12,7 +12,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { auth, googleProvider, logOut, signInWithGoogle } from './firebase';
-import { getLocaleMeta, tText } from './lib/i18n';
+import { detectVisitorLocale, getAdminLocale, getLocaleMeta, tText } from './lib/i18n';
 import {
   deleteMediaLink,
   listUserLinks,
@@ -47,17 +47,6 @@ function extractWatchIdFromPath(pathname: string): string | null {
   return match?.[1] ?? null;
 }
 
-function getInitialLocale(): SupportedLocale {
-  if (typeof window === 'undefined') return 'ar';
-  try {
-    const saved = window.localStorage.getItem('mirsal_locale');
-    if (saved === 'en' || saved === 'th') return saved;
-  } catch {
-    // Ignore
-  }
-  return 'ar';
-}
-
 function AppContent() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -77,7 +66,8 @@ function AppContent() {
   const [reauthResetMode, setReauthResetMode] = useState(false);
   const [resetNewCode, setResetNewCode] = useState('');
 
-  const [locale, setLocale] = useState<SupportedLocale>(getInitialLocale);
+  const [locale, setLocale] = useState<SupportedLocale>(getAdminLocale);
+  const [watchLocale, setWatchLocale] = useState<SupportedLocale>(detectVisitorLocale);
   const [activeTab, setActiveTab] = useState<DashboardTab>('create');
 
   const [links, setLinks] = useState<MediaLink[]>([]);
@@ -93,7 +83,16 @@ function AppContent() {
   const handleChangeLocale = (next: SupportedLocale) => {
     setLocale(next);
     try {
-      window.localStorage.setItem('mirsal_locale', next);
+      window.localStorage.setItem('mirsal_admin_locale', next);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleChangeWatchLocale = (next: SupportedLocale) => {
+    setWatchLocale(next);
+    try {
+      window.localStorage.setItem('mirsal_watch_locale', next);
     } catch {
       // Ignore
     }
@@ -102,10 +101,11 @@ function AppContent() {
   const tr = (key: string) => tText(siteSettings.translations, locale, key);
 
   useEffect(() => {
-    const meta = getLocaleMeta(locale);
+    const activeLoc = activeWatchId ? watchLocale : locale;
+    const meta = getLocaleMeta(activeLoc);
     document.documentElement.dir = meta.dir;
     document.documentElement.lang = meta.lang;
-  }, [locale]);
+  }, [locale, watchLocale, activeWatchId]);
 
   useEffect(() => {
     getPublicSiteSettings().then((loaded) => {
@@ -396,14 +396,14 @@ function AppContent() {
     );
   }
 
-  // Public Watch Page (/v/:id)
+  // Public Watch Page (/v/:id) uses auto-detected visitor device language
   if (activeWatchId) {
     return (
       <WatchPage
         linkId={activeWatchId}
         siteSettings={siteSettings}
-        locale={locale}
-        onChangeLocale={handleChangeLocale}
+        locale={watchLocale}
+        onChangeLocale={handleChangeWatchLocale}
       />
     );
   }

@@ -190,14 +190,26 @@ service cloud.firestore {
         && tr.th is map && tr.th.size() <= 80;
     }
 
+    function isValidGeminiUsage(g) {
+      return g is map
+        && g.keys().hasAll(['dayKey', 'dailyRequests', 'dailyTokens', 'totalRequests', 'totalTokens', 'lastUsedAt'])
+        && g.keys().hasOnly(['dayKey', 'dailyRequests', 'dailyTokens', 'totalRequests', 'totalTokens', 'lastUsedAt'])
+        && g.dayKey is string && g.dayKey.size() <= 16
+        && isNonNegInt(g.dailyRequests)
+        && isNonNegInt(g.dailyTokens)
+        && isNonNegInt(g.totalRequests)
+        && isNonNegInt(g.totalTokens)
+        && g.lastUsedAt is int && g.lastUsedAt >= 0 && g.lastUsedAt <= 9999999999999;
+    }
+
     function isValidSiteSettings(data) {
       return data.keys().hasAll([
         'brandTitle', 'brandDescription', 'logoUrl',
-        'metaPixelId', 'tiktokPixelId', 'channels', 'channelItems', 'translations', 'updatedAt'
+        'metaPixelId', 'tiktokPixelId', 'channels', 'channelItems', 'translations', 'geminiUsage', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'brandTitle', 'brandDescription', 'logoUrl',
-        'metaPixelId', 'tiktokPixelId', 'channels', 'channelItems', 'translations', 'updatedAt'
+        'metaPixelId', 'tiktokPixelId', 'channels', 'channelItems', 'translations', 'geminiUsage', 'updatedAt'
       ])
       && data.brandTitle is string && data.brandTitle.size() >= 1 && data.brandTitle.size() <= 80
       && data.brandDescription is string && data.brandDescription.size() <= 300
@@ -208,6 +220,7 @@ service cloud.firestore {
       && data.channelItems is list && data.channelItems.size() <= 20
       && (data.channelItems.size() == 0 || isValidChannelItem(data.channelItems[0]))
       && isValidTranslations(data.translations)
+      && isValidGeminiUsage(data.geminiUsage)
       && data.updatedAt is timestamp;
     }
 
@@ -296,7 +309,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'brandTitle', 'brandDescription', 'logoUrl',
-          'metaPixelId', 'tiktokPixelId', 'channels', 'channelItems', 'translations', 'updatedAt'
+          'metaPixelId', 'tiktokPixelId', 'channels', 'channelItems', 'translations', 'geminiUsage', 'updatedAt'
         ])
         && isAllowedEmail();
     }

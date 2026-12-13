@@ -240,6 +240,10 @@
           "type": "object",
           "description": "Trilingual UI dictionary (ar, en, th)"
         },
+        "geminiUsage": {
+          "type": "object",
+          "description": "Free-tier Gemini API daily and cumulative request and token usage counters"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -255,6 +259,7 @@
         "channels",
         "channelItems",
         "translations",
+        "geminiUsage",
         "updatedAt"
       ]
     },

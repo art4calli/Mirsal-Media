@@ -15,7 +15,6 @@ import {
   Music,
   Plus,
   QrCode,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -48,41 +47,6 @@ interface LinkStudioProps {
   onPreviewWatch: (draftLink: MediaLink) => void;
   onRequireSignIn: () => Promise<{ user: User | null; error: string | null }>;
 }
-
-const DEMO_PRESETS: Array<{
-  label: string;
-  title: string;
-  description: string;
-  mediaType: MediaType;
-  originalUrl: string;
-  customThumbnailUrl: string;
-  targetUrl: string;
-  redirectMode: RedirectMode;
-}> = [
-  {
-    label: 'نموذج فيديو مباشر (MP4)',
-    title: 'جولة في استوديو الإنتاج والمونتاج الاحترافي',
-    description:
-      'عرض سريع لتجهيزات الاستوديو والإضاءة السينمائية وكيفية ضبط المعاينة قبل النشر.',
-    mediaType: 'video',
-    originalUrl:
-      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
-    customThumbnailUrl: '/src/assets/images/demo_studio_reel_1797050447197.jpg',
-    targetUrl: '',
-    redirectMode: 'page',
-  },
-  {
-    label: 'نموذج بطاقة رابط خارجي',
-    title: 'اطّلع على تفاصيل التصميم المعماري الكامل في الموقع',
-    description:
-      'تظهر هذه الصورة في المحادثة وعند النقر عليها يتم توجيه الزائر مباشرة إلى الرابط الخارجي.',
-    mediaType: 'link',
-    originalUrl: '/src/assets/images/demo_visual_showcase_1797050449068.jpg',
-    customThumbnailUrl: '',
-    targetUrl: 'https://example.com',
-    redirectMode: 'instant',
-  },
-];
 
 function formatDateTimeLocal(ms: number): string {
   if (!ms || ms <= 0) return '';
@@ -208,28 +172,6 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
       return;
     }
     setExpiresAtInput(formatDateTimeLocal(Date.now() + hours * 3600 * 1000));
-  };
-
-  const applyDemoPreset = (preset: (typeof DEMO_PRESETS)[number]) => {
-    const absoluteUrl = preset.originalUrl.startsWith('/')
-      ? `${origin}${preset.originalUrl}`
-      : preset.originalUrl;
-    const absoluteThumb = preset.customThumbnailUrl.startsWith('/')
-      ? `${origin}${preset.customThumbnailUrl}`
-      : preset.customThumbnailUrl;
-
-    setOriginalUrl(absoluteUrl);
-    setMediaType(preset.mediaType);
-    setTitle(preset.title);
-    setDescription(preset.description);
-    setCustomThumbnailUrl(absoluteThumb);
-    setTargetUrl(preset.targetUrl);
-    setRedirectMode(preset.redirectMode);
-    setCtaUrl('');
-    setCtaType('page');
-    setExpiresAtInput('');
-    setAttachments([]);
-    setErrorMsg(null);
   };
 
   const handleAddAttachment = () => {
@@ -450,24 +392,6 @@ export const LinkStudio: React.FC<LinkStudioProps> = ({
             </button>
           )}
         </div>
-
-        {/* Quick Demo Presets */}
-        {!editingLink && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-500">تجربة سريعة:</span>
-            {DEMO_PRESETS.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                onClick={() => applyDemoPreset(preset)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{preset.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
 
         <form onSubmit={handleSubmit} className="space-y-5">
           {/* Media Type Selector */}

@@ -338,7 +338,22 @@ export async function updateMediaLink(
 
   const path = `${COLLECTION}/${existingItem.id}`;
   try {
-    await updateDoc(doc(db, COLLECTION, existingItem.id), {
+    const docRef = doc(db, COLLECTION, existingItem.id);
+    const liveSnap = await getDoc(docRef);
+    const liveData = liveSnap.exists() ? (liveSnap.data() as Record<string, unknown>) : {};
+    const liveViews =
+      typeof liveData.viewsCount === 'number'
+        ? toNonNegInt(liveData.viewsCount)
+        : existingItem.viewsCount ?? 0;
+    const liveClicks =
+      typeof liveData.clicksCount === 'number'
+        ? toNonNegInt(liveData.clicksCount)
+        : existingItem.clicksCount ?? 0;
+    const liveStats = liveData.sourceStats
+      ? sanitizeSourceStats(liveData.sourceStats)
+      : existingItem.sourceStats ?? { ...EMPTY_SOURCE_STATS };
+
+    await updateDoc(docRef, {
       title,
       description,
       mediaType: parsed.mediaType,
@@ -355,9 +370,9 @@ export async function updateMediaLink(
       ctaUrl,
       ctaType,
       translations,
-      viewsCount: existingItem.viewsCount ?? 0,
-      clicksCount: existingItem.clicksCount ?? 0,
-      sourceStats: existingItem.sourceStats ?? { ...EMPTY_SOURCE_STATS },
+      viewsCount: liveViews,
+      clicksCount: liveClicks,
+      sourceStats: liveStats,
       updatedAt: serverTimestamp(),
     });
 
@@ -378,6 +393,9 @@ export async function updateMediaLink(
       ctaUrl,
       ctaType,
       translations,
+      viewsCount: liveViews,
+      clicksCount: liveClicks,
+      sourceStats: liveStats,
       updatedAt: Date.now(),
     };
   } catch (error) {
@@ -397,7 +415,22 @@ export async function updateLinkTranslations(
   const path = `${COLLECTION}/${item.id}`;
 
   try {
-    await updateDoc(doc(db, COLLECTION, item.id), {
+    const docRef = doc(db, COLLECTION, item.id);
+    const liveSnap = await getDoc(docRef);
+    const liveData = liveSnap.exists() ? (liveSnap.data() as Record<string, unknown>) : {};
+    const liveViews =
+      typeof liveData.viewsCount === 'number'
+        ? toNonNegInt(liveData.viewsCount)
+        : item.viewsCount ?? 0;
+    const liveClicks =
+      typeof liveData.clicksCount === 'number'
+        ? toNonNegInt(liveData.clicksCount)
+        : item.clicksCount ?? 0;
+    const liveStats = liveData.sourceStats
+      ? sanitizeSourceStats(liveData.sourceStats)
+      : item.sourceStats ?? { ...EMPTY_SOURCE_STATS };
+
+    await updateDoc(docRef, {
       title,
       description,
       attachments: item.attachments ?? [],
@@ -406,9 +439,9 @@ export async function updateLinkTranslations(
       ctaUrl: item.ctaUrl ?? '',
       ctaType: item.ctaType ?? 'none',
       translations,
-      viewsCount: item.viewsCount ?? 0,
-      clicksCount: item.clicksCount ?? 0,
-      sourceStats: item.sourceStats ?? { ...EMPTY_SOURCE_STATS },
+      viewsCount: liveViews,
+      clicksCount: liveClicks,
+      sourceStats: liveStats,
       updatedAt: serverTimestamp(),
     });
     return {
@@ -416,6 +449,9 @@ export async function updateLinkTranslations(
       title,
       description,
       translations,
+      viewsCount: liveViews,
+      clicksCount: liveClicks,
+      sourceStats: liveStats,
       updatedAt: Date.now(),
     };
   } catch (error) {
@@ -426,16 +462,31 @@ export async function updateLinkTranslations(
 export async function toggleLinkVisibility(item: MediaLink, nextHidden: boolean): Promise<void> {
   const path = `${COLLECTION}/${item.id}`;
   try {
-    await updateDoc(doc(db, COLLECTION, item.id), {
+    const docRef = doc(db, COLLECTION, item.id);
+    const liveSnap = await getDoc(docRef);
+    const liveData = liveSnap.exists() ? (liveSnap.data() as Record<string, unknown>) : {};
+    const liveViews =
+      typeof liveData.viewsCount === 'number'
+        ? toNonNegInt(liveData.viewsCount)
+        : item.viewsCount ?? 0;
+    const liveClicks =
+      typeof liveData.clicksCount === 'number'
+        ? toNonNegInt(liveData.clicksCount)
+        : item.clicksCount ?? 0;
+    const liveStats = liveData.sourceStats
+      ? sanitizeSourceStats(liveData.sourceStats)
+      : item.sourceStats ?? { ...EMPTY_SOURCE_STATS };
+
+    await updateDoc(docRef, {
       attachments: item.attachments ?? [],
       isHidden: nextHidden,
       expiresAt: item.expiresAt ?? 0,
       ctaUrl: item.ctaUrl ?? '',
       ctaType: item.ctaType ?? 'none',
       translations: sanitizeLinkTranslations(item.translations),
-      viewsCount: item.viewsCount ?? 0,
-      clicksCount: item.clicksCount ?? 0,
-      sourceStats: item.sourceStats ?? { ...EMPTY_SOURCE_STATS },
+      viewsCount: liveViews,
+      clicksCount: liveClicks,
+      sourceStats: liveStats,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

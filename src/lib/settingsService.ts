@@ -8,6 +8,8 @@ import {
   AccessControl,
   ChannelIconType,
   ChannelItem,
+  EMPTY_GEMINI_USAGE,
+  GeminiUsageStats,
   SiteSettings,
   SiteTranslations,
   SocialChannels,
@@ -52,7 +54,58 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
     en: { ...DEFAULT_TRANSLATIONS.en },
     th: { ...DEFAULT_TRANSLATIONS.th },
   },
+  geminiUsage: { ...EMPTY_GEMINI_USAGE },
 };
+
+export function getUtcDayKey(nowMs: number = Date.now()): string {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+function toNonNegInt(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Math.min(1_000_000_000, Math.floor(num));
+}
+
+export function sanitizeGeminiUsage(raw: unknown): GeminiUsageStats {
+  const todayKey = getUtcDayKey();
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const storedDay = String(obj.dayKey ?? '').slice(0, 16);
+  const isSameDay = storedDay === todayKey;
+
+  const rawLast = Number(obj.lastUsedAt);
+  const lastUsedAt =
+    Number.isFinite(rawLast) && rawLast >= 0 && rawLast <= 9_999_999_999_999
+      ? Math.floor(rawLast)
+      : 0;
+
+  return {
+    dayKey: todayKey,
+    dailyRequests: isSameDay ? toNonNegInt(obj.dailyRequests) : 0,
+    dailyTokens: isSameDay ? toNonNegInt(obj.dailyTokens) : 0,
+    totalRequests: toNonNegInt(obj.totalRequests),
+    totalTokens: toNonNegInt(obj.totalTokens),
+    lastUsedAt,
+  };
+}
+
+export function mergeGeminiUsage(
+  current: GeminiUsageStats | undefined,
+  tokensUsed: number,
+  requestsIncrement: number = 1,
+): GeminiUsageStats {
+  const base = sanitizeGeminiUsage(current);
+  const cleanTokens = toNonNegInt(tokensUsed);
+  const cleanReqs = toNonNegInt(requestsIncrement);
+  return {
+    dayKey: base.dayKey,
+    dailyRequests: base.dailyRequests + cleanReqs,
+    dailyTokens: base.dailyTokens + cleanTokens,
+    totalRequests: base.totalRequests + cleanReqs,
+    totalTokens: base.totalTokens + cleanTokens,
+    lastUsedAt: Date.now(),
+  };
+}
 
 function sanitizeTranslationBranch(
   raw: unknown,
@@ -227,6 +280,7 @@ function mapSiteDoc(data: Record<string, unknown>): SiteSettings {
     channels: legacyChannels,
     channelItems,
     translations,
+    geminiUsage: sanitizeGeminiUsage(data.geminiUsage),
   };
 }
 
@@ -310,6 +364,8 @@ export async function saveSiteSettings(settings: SiteSettings): Promise<SiteSett
     th: sanitizeTranslationBranch(settings.translations?.th, DEFAULT_TRANSLATIONS.th),
   };
 
+  const geminiUsage = sanitizeGeminiUsage(settings.geminiUsage);
+
   try {
     await setDoc(doc(db, 'settings', 'site'), {
       brandTitle,
@@ -320,6 +376,7 @@ export async function saveSiteSettings(settings: SiteSettings): Promise<SiteSett
       channels,
       channelItems,
       translations,
+      geminiUsage,
       updatedAt: serverTimestamp(),
     });
 
@@ -332,6 +389,7 @@ export async function saveSiteSettings(settings: SiteSettings): Promise<SiteSett
       channels,
       channelItems,
       translations,
+      geminiUsage,
       updatedAt: Date.now(),
     };
   } catch (error) {

@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   BarChart3,
   Check,
   Languages,
@@ -12,11 +13,17 @@ import {
   Trash2,
 } from 'lucide-react';
 import { DEFAULT_TRANSLATIONS, TRANSLATION_CATALOG } from '../lib/i18n';
-import { hashAccessCode, normalizeLogoUrl } from '../lib/settingsService';
+import {
+  hashAccessCode,
+  mergeGeminiUsage,
+  normalizeLogoUrl,
+  sanitizeGeminiUsage,
+} from '../lib/settingsService';
 import {
   AccessControl,
   ChannelIconType,
   ChannelItem,
+  GeminiUsageStats,
   LinkTranslations,
   MediaLink,
   SiteSettings,
@@ -94,15 +101,82 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Gemini API server status & persisted free-tier usage tracking
+  const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
+  const [geminiUsage, setGeminiUsage] = useState<GeminiUsageStats>(() =>
+    sanitizeGeminiUsage(siteSettings.geminiUsage),
+  );
+  const usageRef = useRef<GeminiUsageStats>(geminiUsage);
+  const prevSiteMetaRef = useRef<{
+    brandTitle: string;
+    brandDescription: string;
+    logoUrl: string;
+    metaPixelId: string;
+    tiktokPixelId: string;
+    channelItems: ChannelItem[];
+    translations: SiteSettings['translations'];
+  } | null>(null);
+
   useEffect(() => {
-    setBrandTitle(siteSettings.brandTitle);
-    setBrandDescription(siteSettings.brandDescription);
-    setLogoUrl(siteSettings.logoUrl);
-    setMetaPixelId(siteSettings.metaPixelId);
-    setTiktokPixelId(siteSettings.tiktokPixelId);
-    setChannelItems(siteSettings.channelItems);
-    setTranslations(siteSettings.translations);
+    const prev = prevSiteMetaRef.current;
+    if (!prev || prev.brandTitle !== siteSettings.brandTitle) {
+      setBrandTitle(siteSettings.brandTitle);
+    }
+    if (!prev || prev.brandDescription !== siteSettings.brandDescription) {
+      setBrandDescription(siteSettings.brandDescription);
+    }
+    if (!prev || prev.logoUrl !== siteSettings.logoUrl) {
+      setLogoUrl(siteSettings.logoUrl);
+    }
+    if (!prev || prev.metaPixelId !== siteSettings.metaPixelId) {
+      setMetaPixelId(siteSettings.metaPixelId);
+    }
+    if (!prev || prev.tiktokPixelId !== siteSettings.tiktokPixelId) {
+      setTiktokPixelId(siteSettings.tiktokPixelId);
+    }
+    if (
+      !prev ||
+      JSON.stringify(prev.channelItems) !== JSON.stringify(siteSettings.channelItems)
+    ) {
+      setChannelItems(siteSettings.channelItems);
+    }
+    if (
+      !prev ||
+      JSON.stringify(prev.translations) !== JSON.stringify(siteSettings.translations)
+    ) {
+      setTranslations(siteSettings.translations);
+    }
+    prevSiteMetaRef.current = {
+      brandTitle: siteSettings.brandTitle,
+      brandDescription: siteSettings.brandDescription,
+      logoUrl: siteSettings.logoUrl,
+      metaPixelId: siteSettings.metaPixelId,
+      tiktokPixelId: siteSettings.tiktokPixelId,
+      channelItems: siteSettings.channelItems,
+      translations: siteSettings.translations,
+    };
+
+    const normalizedUsage = sanitizeGeminiUsage(siteSettings.geminiUsage);
+    setGeminiUsage(normalizedUsage);
+    usageRef.current = normalizedUsage;
   }, [siteSettings]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/translate?status=1')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { configured?: boolean } | null) => {
+        if (!cancelled && data && typeof data.configured === 'boolean') {
+          setGeminiConfigured(data.configured);
+        }
+      })
+      .catch(() => {
+        // Ignore status check network hiccup
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     setOperatorName(accessControl.operatorName);
@@ -172,6 +246,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         channels: siteSettings.channels,
         channelItems,
         translations,
+        geminiUsage: usageRef.current,
       });
       setStatusMessage('تم حفظ إعدادات الصفحة بنجاح.');
     } catch (err) {
@@ -274,11 +349,31 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     });
     const data = (await resp.json()) as {
       translations?: Array<{ key: string; en: string; th: string }>;
+      usage?: { totalTokens?: number; promptTokens?: number; outputTokens?: number };
       error?: string;
     };
     if (!resp.ok) {
+      if (resp.status === 503) {
+        setGeminiConfigured(false);
+      }
       throw new Error(data.error || 'تعذر الاتصال بخدمة الترجمة التلقائية.');
     }
+
+    setGeminiConfigured(true);
+    const tokensUsed = Number(data.usage?.totalTokens ?? 0);
+    const nextUsage = mergeGeminiUsage(usageRef.current, tokensUsed, 1);
+    usageRef.current = nextUsage;
+    setGeminiUsage(nextUsage);
+
+    try {
+      await onSaveSiteSettings({
+        ...siteSettings,
+        geminiUsage: nextUsage,
+      });
+    } catch {
+      // Usage counter remains updated locally even if background stats save is skipped
+    }
+
     return Array.isArray(data.translations) ? data.translations : [];
   };
 
@@ -511,6 +606,103 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   };
 
   const previewLogo = normalizeLogoUrl(logoUrl);
+  const FREE_TIER_DAILY_REQUEST_LIMIT = 1500;
+  const dailyPct = Math.min(
+    100,
+    Math.round((geminiUsage.dailyRequests / FREE_TIER_DAILY_REQUEST_LIMIT) * 100),
+  );
+  const isNearFreeLimit = dailyPct >= 80;
+
+  const renderGeminiUsageCard = () => (
+    <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Activity className="w-4 h-4 text-teal-700 shrink-0" />
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              استهلاك Gemini API (الحد المجاني)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              متابعة الطلبات اليومية والرموز المستهلكة للترجمة التلقائية (تاريخ UTC:{' '}
+              <span className="font-mono">{geminiUsage.dayKey}</span>)
+            </p>
+          </div>
+        </div>
+
+        <div className="text-xs font-medium shrink-0">
+          {geminiConfigured === true ? (
+            <span className="text-teal-700">مفتاح الخادم متصل وجاهز للترجمة</span>
+          ) : geminiConfigured === false ? (
+            <span className="text-amber-700">مفتاح GEMINI_API_KEY غير مضاف في الاستضافة</span>
+          ) : (
+            <span className="text-slate-500">جاري فحص حالة الخادم...</span>
+          )}
+        </div>
+      </div>
+
+      {geminiConfigured === false && (
+        <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 leading-relaxed">
+          لتفعيل الترجمة التلقائية على Vercel: افتح مشروعك في Vercel ←{' '}
+          <span className="font-mono">Settings → Environment Variables</span> وأضف المتغير{' '}
+          <span className="font-mono">GEMINI_API_KEY</span> ثم أعد النشر (Redeploy). يمكنك
+          دائماً تعديل الترجمات يدوياً بدون المفتاح.
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+          <span className="text-[11px] text-slate-500">طلبات اليوم / الحد اليومي</span>
+          <p className="text-base font-bold text-slate-900 font-mono tabular-nums">
+            {geminiUsage.dailyRequests.toLocaleString()} /{' '}
+            {FREE_TIER_DAILY_REQUEST_LIMIT.toLocaleString()}
+          </p>
+        </div>
+
+        <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+          <span className="text-[11px] text-slate-500">الرموز اليوم (Tokens)</span>
+          <p className="text-base font-bold text-slate-900 font-mono tabular-nums">
+            {geminiUsage.dailyTokens.toLocaleString()}
+          </p>
+        </div>
+
+        <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+          <span className="text-[11px] text-slate-500">إجمالي الطلبات المسجلة</span>
+          <p className="text-base font-bold text-slate-900 font-mono tabular-nums">
+            {geminiUsage.totalRequests.toLocaleString()}
+          </p>
+        </div>
+
+        <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+          <span className="text-[11px] text-slate-500">إجمالي الرموز المستهلكة</span>
+          <p className="text-base font-bold text-slate-900 font-mono tabular-nums">
+            {geminiUsage.totalTokens.toLocaleString()}
+          </p>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-[11px] text-slate-600">
+          <span>
+            نسبة استهلاك الحصة اليومية المجانية ({dailyPct}%)
+            {isNearFreeLimit ? ' · اقتربت من الحد اليومي' : ''}
+          </span>
+          {geminiUsage.lastUsedAt > 0 && (
+            <span dir="ltr" className="font-mono text-slate-500">
+              آخر ترجمة: {new Date(geminiUsage.lastUsedAt).toLocaleString()}
+            </span>
+          )}
+        </div>
+        <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all ${
+              isNearFreeLimit ? 'bg-amber-600' : 'bg-teal-700'
+            }`}
+            style={{ width: `${dailyPct}%` }}
+          />
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <section className="space-y-6">
@@ -1079,12 +1271,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
             </div>
           )}
+
+          {renderGeminiUsageCard()}
         </div>
       )}
 
       {/* 5. Translations Tab (Static System Texts + Dynamic Link Texts) */}
       {subTab === 'translation' && (
         <div className="space-y-4">
+          {renderGeminiUsageCard()}
+
           {/* Sub-Tabs inside Translation */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">

@@ -20,8 +20,14 @@ function escapeHtmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
+interface FirestoreFieldValue {
+  stringValue?: string;
+  booleanValue?: boolean;
+  mapValue?: { fields?: FirestoreFields };
+}
+
 interface FirestoreFields {
-  [key: string]: { stringValue?: string; booleanValue?: boolean } | undefined;
+  [key: string]: FirestoreFieldValue | undefined;
 }
 
 function getStringField(fields: FirestoreFields | undefined, key: string): string {
@@ -32,9 +38,30 @@ function getBooleanField(fields: FirestoreFields | undefined, key: string): bool
   return Boolean(fields?.[key]?.booleanValue);
 }
 
+function getLocalizedLinkMeta(
+  fields: FirestoreFields | undefined,
+  lang: string,
+): { title: string; description: string } {
+  const baseTitle = getStringField(fields, 'title');
+  const baseDesc = getStringField(fields, 'description');
+  if (lang !== 'en' && lang !== 'th') {
+    return { title: baseTitle, description: baseDesc };
+  }
+  const trFields = fields?.translations?.mapValue?.fields;
+  const langFields = trFields?.[lang]?.mapValue?.fields;
+  const trTitle = getStringField(langFields, 'title').trim();
+  const trDesc = getStringField(langFields, 'description').trim();
+  return {
+    title: trTitle || baseTitle,
+    description: trDesc || baseDesc,
+  };
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const rawId = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
   const linkId = String(rawId || '');
+  const rawLang = Array.isArray(req.query.lang) ? req.query.lang[0] : req.query.lang;
+  const reqLang = String(rawLang || '').toLowerCase();
 
   const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '');
@@ -83,14 +110,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const fields = json.fields;
         if (fields) {
           const isHidden = getBooleanField(fields, 'isHidden');
+          const localized = getLocalizedLinkMeta(fields, reqLang);
           const safeBrand = escapeHtmlAttr(brandTitle);
           const title = escapeHtmlAttr(
-            isHidden ? brandTitle : getStringField(fields, 'title') || brandTitle,
+            isHidden ? brandTitle : localized.title || brandTitle,
           );
           const desc = escapeHtmlAttr(
             isHidden
               ? 'هذا المحتوى غير متاح حالياً.'
-              : getStringField(fields, 'description') || `شاهد المحتوى عبر ${brandTitle}.`,
+              : localized.description || `شاهد المحتوى عبر ${brandTitle}.`,
           );
           const mediaType = getStringField(fields, 'mediaType') || 'video';
           const sourceType = getStringField(fields, 'sourceType') || 'direct';

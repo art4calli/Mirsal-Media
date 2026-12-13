@@ -186,3 +186,63 @@ export function tLinkField(
   }
   return item[field] || '';
 }
+
+export function getAdminLocale(): SupportedLocale {
+  if (typeof window === 'undefined') return 'ar';
+  try {
+    const saved =
+      window.localStorage.getItem('mirsal_admin_locale') ||
+      window.localStorage.getItem('mirsal_locale');
+    if (saved === 'en' || saved === 'th' || saved === 'ar') return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'ar';
+}
+
+export function detectVisitorLocale(): SupportedLocale {
+  if (typeof window === 'undefined') return 'ar';
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const queryLang = (params.get('lang') || '').trim().toLowerCase();
+    if (queryLang === 'ar' || queryLang === 'en' || queryLang === 'th') {
+      return queryLang;
+    }
+  } catch {
+    // Ignore URL errors
+  }
+
+  try {
+    const savedVisitor = window.localStorage.getItem('mirsal_watch_locale');
+    if (savedVisitor === 'ar' || savedVisitor === 'en' || savedVisitor === 'th') {
+      return savedVisitor;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  try {
+    const langs =
+      Array.isArray(window.navigator.languages) && window.navigator.languages.length > 0
+        ? window.navigator.languages
+        : [window.navigator.language];
+
+    for (const rawLang of langs) {
+      const code = String(rawLang || '').trim().toLowerCase();
+      if (!code) continue;
+      if (code.startsWith('th')) return 'th';
+      if (code.startsWith('ar')) return 'ar';
+      if (code.startsWith('en')) return 'en';
+    }
+
+    const primary = String(langs[0] || '').trim().toLowerCase();
+    if (primary && !primary.startsWith('ar')) {
+      return 'en';
+    }
+  } catch {
+    // Ignore navigator errors
+  }
+
+  return 'ar';
+}

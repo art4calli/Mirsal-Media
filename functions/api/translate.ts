@@ -1,10 +1,21 @@
 interface CfContext {
   request: Request;
-  env: { GEMINI_API_KEY?: string };
+  env: { GEMINI_API_KEY?: string; GOOGLE_API_KEY?: string };
+}
+
+export async function onRequestGet(context: CfContext): Promise<Response> {
+  const apiKey = (context.env?.GEMINI_API_KEY || context.env?.GOOGLE_API_KEY || '').trim();
+  return new Response(
+    JSON.stringify({
+      configured: Boolean(apiKey),
+      model: 'gemini-4-hydrogen',
+    }),
+    { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } },
+  );
 }
 
 export async function onRequestPost(context: CfContext): Promise<Response> {
-  const apiKey = context.env?.GEMINI_API_KEY;
+  const apiKey = (context.env?.GEMINI_API_KEY || context.env?.GOOGLE_API_KEY || '').trim();
   if (!apiKey) {
     return new Response(
       JSON.stringify({
@@ -95,15 +106,32 @@ export async function onRequestPost(context: CfContext): Promise<Response> {
 
     const data = (await resp.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        totalTokenCount?: number;
+      };
     };
     const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
     const parsed = JSON.parse(text) as {
       translations?: Array<{ key: string; en: string; th: string }>;
     };
 
+    const promptTokens = data.usageMetadata?.promptTokenCount ?? 0;
+    const outputTokens = data.usageMetadata?.candidatesTokenCount ?? 0;
+    const totalTokens =
+      data.usageMetadata?.totalTokenCount ?? promptTokens + outputTokens;
+
     return new Response(
       JSON.stringify({
         translations: Array.isArray(parsed.translations) ? parsed.translations : [],
+        usage: {
+          promptTokens,
+          outputTokens,
+          totalTokens,
+          itemsTranslated: items.length,
+          model: 'gemini-4-hydrogen',
+        },
       }),
       { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } },
     );

@@ -6,8 +6,14 @@ interface CfContext {
   env: { ASSETS: { fetch: (req: Request | URL | string) => Promise<Response> } };
 }
 
+interface FirestoreFieldValue {
+  stringValue?: string;
+  booleanValue?: boolean;
+  mapValue?: { fields?: FirestoreFieldMap };
+}
+
 interface FirestoreFieldMap {
-  [key: string]: { stringValue?: string; booleanValue?: boolean } | undefined;
+  [key: string]: FirestoreFieldValue | undefined;
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -27,10 +33,30 @@ function getBool(fields: FirestoreFieldMap | undefined, key: string): boolean {
   return Boolean(fields?.[key]?.booleanValue);
 }
 
+function getLocalizedLinkMeta(
+  fields: FirestoreFieldMap | undefined,
+  lang: string,
+): { title: string; description: string } {
+  const baseTitle = getStr(fields, 'title');
+  const baseDesc = getStr(fields, 'description');
+  if (lang !== 'en' && lang !== 'th') {
+    return { title: baseTitle, description: baseDesc };
+  }
+  const trFields = fields?.translations?.mapValue?.fields;
+  const langFields = trFields?.[lang]?.mapValue?.fields;
+  const trTitle = getStr(langFields, 'title').trim();
+  const trDesc = getStr(langFields, 'description').trim();
+  return {
+    title: trTitle || baseTitle,
+    description: trDesc || baseDesc,
+  };
+}
+
 export async function onRequestGet(context: CfContext): Promise<Response> {
   const reqUrl = new URL(context.request.url);
   const origin = reqUrl.origin;
   const linkId = String(context.params?.id || '');
+  const reqLang = (reqUrl.searchParams.get('lang') || '').toLowerCase();
 
   const assetResp = await context.env.ASSETS.fetch(new Request(`${origin}/index.html`));
   if (!assetResp.ok) {
@@ -62,12 +88,13 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
         const fields = json.fields;
         if (fields) {
           const isHidden = getBool(fields, 'isHidden');
+          const localized = getLocalizedLinkMeta(fields, reqLang);
           const safeBrand = escapeHtmlAttr(brandTitle);
-          const title = escapeHtmlAttr(isHidden ? brandTitle : getStr(fields, 'title') || brandTitle);
+          const title = escapeHtmlAttr(isHidden ? brandTitle : localized.title || brandTitle);
           const desc = escapeHtmlAttr(
             isHidden
               ? 'هذا المحتوى غير متاح حالياً.'
-              : getStr(fields, 'description') || `شاهد المحتوى عبر ${brandTitle}.`,
+              : localized.description || `شاهد المحتوى عبر ${brandTitle}.`,
           );
           const mediaType = getStr(fields, 'mediaType') || 'video';
           const sourceType = getStr(fields, 'sourceType') || 'direct';

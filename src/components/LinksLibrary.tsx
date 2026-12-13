@@ -43,6 +43,7 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
   onSignIn,
 }) => {
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
+  const [showHidden, setShowHidden] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<'all' | MediaType>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -50,13 +51,20 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
   const [copiedPromoId, setCopiedPromoId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [qrTarget, setQrTarget] = useState<MediaLink | null>(null);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
 
+  const hiddenCount = useMemo(
+    () => links.filter((item) => item.isHidden).length,
+    [links],
+  );
+
   const filteredLinks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return links.filter((item) => {
+      if (!showHidden && item.isHidden) return false;
       if (filterType !== 'all' && item.mediaType !== filterType) return false;
       if (!q) return true;
       return (
@@ -65,7 +73,7 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
         item.id.toLowerCase().includes(q)
       );
     });
-  }, [links, searchQuery, filterType]);
+  }, [links, showHidden, searchQuery, filterType]);
 
   const handleCopy = async (id: string) => {
     const shareUrl = `${origin}/v/${id}`;
@@ -108,8 +116,13 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
 
   const handleToggleEye = async (item: MediaLink) => {
     setTogglingId(item.id);
+    setActionError(null);
     try {
       await onToggleHidden(item, !item.isHidden);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'تعذر تغيير حالة إظهار الرابط. حاول مرة أخرى.',
+      );
     } finally {
       setTogglingId(null);
     }
@@ -117,8 +130,13 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
 
   const handleDelete = async (id: string) => {
     setDeletingId(id);
+    setActionError(null);
     try {
       await onDelete(id);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'تعذر حذف الرابط. حاول مرة أخرى.',
+      );
     } finally {
       setDeletingId(null);
     }
@@ -189,6 +207,26 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
             ))}
           </div>
 
+          {/* Top Show/Hide Hidden Links Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowHidden((prev) => !prev)}
+            title={showHidden ? 'إخفاء الروابط المخفية من القائمة' : 'إظهار الروابط المخفية'}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              showHidden
+                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {showHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            <span>{showHidden ? 'إخفاء المخفية' : 'إظهار المخفية'}</span>
+            {hiddenCount > 0 && (
+              <span className="font-mono tabular-nums text-[11px] opacity-80">
+                ({hiddenCount})
+              </span>
+            )}
+          </button>
+
           {/* List vs Grid View Switcher (Default: List) */}
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
             <button
@@ -221,6 +259,15 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
         </div>
       </div>
 
+      {actionError && (
+        <div
+          role="alert"
+          className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800"
+        >
+          {actionError}
+        </div>
+      )}
+
       {!user ? (
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
           <Film className="w-9 h-9 text-teal-700 mx-auto" />
@@ -243,13 +290,28 @@ export const LinksLibrary: React.FC<LinksLibraryProps> = ({
           ))}
         </div>
       ) : filteredLinks.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
           <p className="text-sm font-medium text-slate-800">
-            {links.length === 0 ? 'لا توجد روابط محفوظة بعد.' : 'لا توجد نتائج تطابق بحثك الحالي.'}
+            {links.length === 0
+              ? 'لا توجد روابط محفوظة بعد.'
+              : !showHidden && hiddenCount > 0 && hiddenCount === links.length
+                ? `جميع الروابط (${hiddenCount}) مخفية حالياً من القائمة.`
+                : 'لا توجد نتائج تطابق بحثك الحالي.'}
           </p>
-          <p className="text-xs text-slate-500">
-            انتقل إلى تبويب «إنشاء رابط» لإضافة أول إعلان أو رابط مشاركة.
-          </p>
+          {!showHidden && hiddenCount > 0 ? (
+            <button
+              type="button"
+              onClick={() => setShowHidden(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg transition-colors cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>إظهار الروابط المخفية ({hiddenCount})</span>
+            </button>
+          ) : (
+            <p className="text-xs text-slate-500">
+              انتقل إلى تبويب «إنشاء رابط» لإضافة أول إعلان أو رابط مشاركة.
+            </p>
+          )}
         </div>
       ) : viewMode === 'list' ? (
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 overflow-hidden">

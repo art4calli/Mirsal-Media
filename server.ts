@@ -32,8 +32,14 @@ interface FirestoreLinkDoc {
   isHidden: boolean;
 }
 
+interface FirestoreFieldValue {
+  stringValue?: string;
+  booleanValue?: boolean;
+  mapValue?: { fields?: FirestoreFieldMap };
+}
+
 interface FirestoreFieldMap {
-  [key: string]: { stringValue?: string; booleanValue?: boolean } | undefined;
+  [key: string]: FirestoreFieldValue | undefined;
 }
 
 function loadFirebaseConfig(): FirebaseConfig | null {
@@ -71,6 +77,7 @@ function getBooleanField(fields: FirestoreFieldMap | undefined, key: string): bo
 async function fetchPublicLinkAndBrand(
   cfg: FirebaseConfig,
   linkId: string,
+  lang: string = '',
 ): Promise<{ linkDoc: FirestoreLinkDoc | null; brandTitle: string }> {
   if (!/^[a-zA-Z0-9_-]{4,64}$/.test(linkId)) {
     return { linkDoc: null, brandTitle: 'مِرسال' };
@@ -108,12 +115,20 @@ async function fetchPublicLinkAndBrand(
     const sourceTypeRaw = getStringField(fields, 'sourceType');
     const redirectModeRaw = getStringField(fields, 'redirectMode');
 
+    const baseTitle = getStringField(fields, 'title');
+    const baseDesc = getStringField(fields, 'description');
+    const normalizedLang = lang.toLowerCase();
+    const trFields =
+      normalizedLang === 'en' || normalizedLang === 'th'
+        ? fields.translations?.mapValue?.fields?.[normalizedLang]?.mapValue?.fields
+        : undefined;
+
     return {
       brandTitle,
       linkDoc: {
         id: getStringField(fields, 'id') || linkId,
-        title: getStringField(fields, 'title'),
-        description: getStringField(fields, 'description'),
+        title: getStringField(trFields, 'title').trim() || baseTitle,
+        description: getStringField(trFields, 'description').trim() || baseDesc,
         mediaType:
           mediaTypeRaw === 'image' || mediaTypeRaw === 'gif' || mediaTypeRaw === 'link'
             ? mediaTypeRaw
@@ -301,12 +316,20 @@ async function startServer() {
   const firebaseCfg = loadFirebaseConfig();
   const isProd = process.env.NODE_ENV === 'production';
 
+  app.get('/api/translate', (_req: Request, res: Response) => {
+    const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
+    res.json({
+      configured: Boolean(apiKey),
+      model: 'gemini-4-hydrogen',
+    });
+  });
+
   app.post('/api/translate', async (req: Request, res: Response) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
     if (!apiKey) {
       res.status(503).json({
         error:
-          'مفتاح GEMINI_API_KEY غير متوفر على الخادم. يمكنك تعديل الترجمات يدوياً أو تفعيل المفتاح من إعدادات البيئة.',
+          'مفتاح GEMINI_API_KEY غير مضاف في إعدادات الاستضافة (Environment Variables). يمكنك تعديل الترجمات يدوياً أو إضافة المفتاح من إعدادات الاستضافة ثم إعادة النشر.',
       });
       return;
     }
@@ -368,8 +391,20 @@ async function startServer() {
         translations?: Array<{ key: string; en: string; th: string }>;
       };
 
+      const promptTokens = response.usageMetadata?.promptTokenCount ?? 0;
+      const outputTokens = response.usageMetadata?.candidatesTokenCount ?? 0;
+      const totalTokens =
+        response.usageMetadata?.totalTokenCount ?? promptTokens + outputTokens;
+
       res.json({
         translations: Array.isArray(parsed.translations) ? parsed.translations : [],
+        usage: {
+          promptTokens,
+          outputTokens,
+          totalTokens,
+          itemsTranslated: items.length,
+          model: 'gemini-4-hydrogen',
+        },
       });
     } catch (err) {
       console.error('Server /api/translate error:', err);
@@ -587,7 +622,12 @@ async function startServer() {
       }
 
       if (firebaseCfg) {
-        const { linkDoc, brandTitle } = await fetchPublicLinkAndBrand(firebaseCfg, linkId);
+        const reqLang = typeof req.query.lang === 'string' ? req.query.lang : '';
+        const { linkDoc, brandTitle } = await fetchPublicLinkAndBrand(
+          firebaseCfg,
+          linkId,
+          reqLang,
+        );
         if (linkDoc) {
           htmlTemplate = injectOpenGraphTags(htmlTemplate, linkDoc, brandTitle, origin);
         }

@@ -30,16 +30,25 @@ async function readJsonBody(req: VercelRequest): Promise<unknown> {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
+
+  if (req.method === 'GET') {
+    res.status(200).json({
+      configured: Boolean(apiKey),
+      model: 'gemini-4-hydrogen',
+    });
+    return;
+  }
+
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     res.status(503).json({
       error:
-        'مفتاح GEMINI_API_KEY غير مضاف في إعدادات الاستضافة (Vercel Environment Variables). يمكنك تعديل الترجمات يدوياً أو إضافة المفتاح لتفعيل الترجمة التلقائية.',
+        'مفتاح GEMINI_API_KEY غير مضاف في إعدادات الاستضافة (Vercel Environment Variables). يمكنك تعديل الترجمات يدوياً أو إضافة المفتاح من لوحة Vercel ← Settings ← Environment Variables ثم عمل Redeploy.',
     });
     return;
   }
@@ -101,8 +110,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       translations?: Array<{ key: string; en: string; th: string }>;
     };
 
+    const promptTokens = response.usageMetadata?.promptTokenCount ?? 0;
+    const outputTokens = response.usageMetadata?.candidatesTokenCount ?? 0;
+    const totalTokens =
+      response.usageMetadata?.totalTokenCount ?? promptTokens + outputTokens;
+
     res.status(200).json({
       translations: Array.isArray(parsed.translations) ? parsed.translations : [],
+      usage: {
+        promptTokens,
+        outputTokens,
+        totalTokens,
+        itemsTranslated: items.length,
+        model: 'gemini-4-hydrogen',
+      },
     });
   } catch (err) {
     console.error('Translate API error:', err);

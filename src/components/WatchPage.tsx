@@ -110,6 +110,14 @@ export const WatchPage: React.FC<WatchPageProps> = ({
   }, [dir, locale]);
 
   useEffect(() => {
+    if (!item || previewLink) return;
+    const localizedTitle = item.isHidden
+      ? siteSettings.brandTitle
+      : tLinkField(item, locale, 'title');
+    document.title = `${localizedTitle} — ${siteSettings.brandTitle}`;
+  }, [item, locale, previewLink, siteSettings.brandTitle]);
+
+  useEffect(() => {
     if (previewLink) {
       setItem(previewLink);
       setLoading(false);

@@ -135,6 +135,24 @@ export interface SiteTranslations {
   th: TranslationMap;
 }
 
+export interface GeminiUsageStats {
+  dayKey: string;
+  dailyRequests: number;
+  dailyTokens: number;
+  totalRequests: number;
+  totalTokens: number;
+  lastUsedAt: number;
+}
+
+export const EMPTY_GEMINI_USAGE: GeminiUsageStats = {
+  dayKey: '',
+  dailyRequests: 0,
+  dailyTokens: 0,
+  totalRequests: 0,
+  totalTokens: 0,
+  lastUsedAt: 0,
+};
+
 export interface SiteSettings {
   brandTitle: string;
   brandDescription: string;
@@ -144,6 +162,7 @@ export interface SiteSettings {
   channels: SocialChannels;
   channelItems: ChannelItem[];
   translations: SiteTranslations;
+  geminiUsage?: GeminiUsageStats;
   updatedAt?: number;
 }
 
